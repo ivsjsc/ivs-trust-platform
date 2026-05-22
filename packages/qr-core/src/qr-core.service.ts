@@ -1,0 +1,295 @@
+import type { AuditLogger } from '@ivs/audit-core';
+import { generatePublicCode, isoTimestamp } from '@ivs/common';
+import { ProductSummary, PublicVerifyResponse, QrStatus, SellerSummary } from '@ivs/shared-types';
+import type { BlockchainAnchoringAdapter } from './blockchain-anchoring.adapter';
+import { assertQrStatusTransition } from './lifecycle';
+import { ProductHashInput, generateProductHash } from './product-hash';
+import type { HmacKeyProvider } from './hmac';
+import { signQrPayload, verifyQrSignature } from './hmac';
+import type { QrBatchRecord, QrCodeRecord, QrRepository } from './repositories';
+
+export interface CreateQrCodeInput extends ProductHashInput {
+  batchRecordId?: string;
+  publicCode?: string;
+  productSummary?: ProductSummary;
+  sellerSummary?: SellerSummary;
+  expiresAt?: Date;
+}
+
+export interface GenerateQrCodesForBatchInput {
+  batchRecordId: string;
+  productId: string;
+  skuId: string;
+  batchId: string;
+  sellerId: string;
+  serialNos: string[];
+  createdTimestamp?: Date;
+  productSummary?: Omit<ProductSummary, 'serialNo'>;
+  sellerSummary?: SellerSummary;
+  expiresAt?: Date;
+}
+
+export class QrCoreService {
+  constructor(
+    private readonly repository: QrRepository,
+    private readonly keyProvider: HmacKeyProvider,
+    private readonly auditLogger: AuditLogger,
+    private readonly anchoringAdapter?: BlockchainAnchoringAdapter
+  ) {}
+
+  async createQrBatch(input: {
+    sellerId: string;
+    productId: string;
+    skuId?: string;
+    quantity: number;
+    actorId?: string;
+  }): Promise<QrBatchRecord> {
+    const batch = await this.repository.createBatch(input);
+    await this.auditLogger.append({
+      actorId: input.actorId,
+      action: 'QR_BATCH_CREATED',
+      entityType: 'qr_batch',
+      entityId: batch.id,
+      after: { status: batch.status, quantity: batch.quantity }
+    });
+    return batch;
+  }
+
+  async generateQrCodesForBatch(input: GenerateQrCodesForBatchInput): Promise<QrCodeRecord[]> {
+    const createdAt = input.createdTimestamp ?? new Date();
+    const codes: QrCodeRecord[] = [];
+
+    for (const serialNo of input.serialNos) {
+      const code = await this.createQrCode({
+        batchRecordId: input.batchRecordId,
+        productId: input.productId,
+        skuId: input.skuId,
+        batchId: input.batchId,
+        sellerId: input.sellerId,
+        serialNo,
+        createdTimestamp: createdAt,
+        expiresAt: input.expiresAt,
+        productSummary: {
+          ...input.productSummary,
+          productId: input.productId,
+          skuId: input.skuId,
+          batchId: input.batchId,
+          serialNo
+        },
+        sellerSummary: input.sellerSummary
+      });
+      codes.push(code);
+    }
+
+    if (this.anchoringAdapter) {
+      await this.anchoringAdapter.anchorQrBatch({
+        batchId: input.batchRecordId,
+        qrCodeIds: codes.map((code) => code.id)
+      });
+    }
+
+    return codes;
+  }
+
+  async createQrCode(input: CreateQrCodeInput): Promise<QrCodeRecord> {
+    const createdAt = new Date(input.createdTimestamp);
+    const publicCode = input.publicCode ?? generatePublicCode();
+    const productHash = generateProductHash(input);
+    const signed = signQrPayload(
+      {
+        version: '1',
+        publicCode,
+        productHash,
+        issuedAt: isoTimestamp(createdAt)
+      },
+      this.keyProvider
+    );
+
+    const record = await this.repository.saveCode({
+      batchId: input.batchRecordId,
+      publicCode,
+      qrToken: signed.token,
+      productHash,
+      signature: signed.signature,
+      hmacKid: signed.payload.kid,
+      payloadVersion: signed.payload.version,
+      status: QrStatus.CREATED,
+      productId: input.productId,
+      skuId: input.skuId,
+      productBatchId: input.batchId,
+      serialNo: input.serialNo,
+      sellerId: input.sellerId,
+      productSummary: input.productSummary,
+      sellerSummary: input.sellerSummary,
+      createdAt,
+      expiresAt: input.expiresAt
+    });
+
+    await this.repository.appendStatusLog({
+      qrCodeId: record.id,
+      toStatus: QrStatus.CREATED,
+      reason: 'QR code created'
+    });
+    await this.auditLogger.append({
+      action: 'QR_CODE_CREATED',
+      entityType: 'qr_code',
+      entityId: record.id,
+      after: { status: QrStatus.CREATED, publicCode: record.publicCode }
+    });
+
+    return record;
+  }
+
+  async activateQrCode(publicCode: string, actorId?: string): Promise<QrCodeRecord> {
+    return this.transition(publicCode, QrStatus.ACTIVATED, 'QR code activated', actorId);
+  }
+
+  async markPendingPrint(
+    publicCode: string,
+    actorId?: string,
+    reason = 'QR code queued for printing'
+  ): Promise<QrCodeRecord> {
+    return this.transition(publicCode, QrStatus.PENDING_PRINT, reason, actorId);
+  }
+
+  async markPrinted(publicCode: string, actorId?: string, reason = 'QR code printed'): Promise<QrCodeRecord> {
+    return this.transition(publicCode, QrStatus.PRINTED, reason, actorId);
+  }
+
+  async voidQrCode(publicCode: string, actorId?: string, reason = 'QR code voided'): Promise<QrCodeRecord> {
+    return this.transition(publicCode, QrStatus.VOIDED, reason, actorId);
+  }
+
+  async expireQrCode(publicCode: string, actorId?: string, reason = 'QR code expired'): Promise<QrCodeRecord> {
+    return this.transition(publicCode, QrStatus.EXPIRED, reason, actorId);
+  }
+
+  async lockQrCode(publicCode: string, actorId?: string, reason = 'QR code locked'): Promise<QrCodeRecord> {
+    return this.transition(publicCode, QrStatus.LOCKED, reason, actorId);
+  }
+
+  async markSuspect(publicCode: string, actorId?: string, reason = 'QR code marked suspect'): Promise<QrCodeRecord> {
+    return this.transition(publicCode, QrStatus.SUSPECT, reason, actorId);
+  }
+
+  async verifyQrCode(token: string, now = new Date()): Promise<PublicVerifyResponse> {
+    const signatureResult = verifyQrSignature(token, this.keyProvider);
+
+    if (!signatureResult.valid || !signatureResult.payload) {
+      return {
+        result: 'INVALID',
+        warningMessage: 'QR code cannot be verified.',
+        supportAction: 'Contact support with the QR code photo and purchase evidence.'
+      };
+    }
+
+    const qrCode = await this.repository.findByPublicCode(signatureResult.payload.publicCode);
+
+    if (!qrCode || qrCode.productHash !== signatureResult.payload.productHash) {
+      return {
+        result: 'INVALID',
+        warningMessage: 'QR code is not recognized by IVS Trust Platform.',
+        supportAction: 'Contact support if you believe this product is genuine.'
+      };
+    }
+
+    if (qrCode.expiresAt && qrCode.expiresAt.getTime() <= now.getTime()) {
+      if (qrCode.status !== QrStatus.EXPIRED && qrCode.status !== QrStatus.VOIDED) {
+        await this.transition(qrCode.publicCode, QrStatus.EXPIRED, 'QR code expired during verification');
+      }
+      return {
+        result: 'EXPIRED',
+        productSummary: qrCode.productSummary,
+        sellerSummary: qrCode.sellerSummary,
+        warningMessage: 'QR code has expired.',
+        supportAction: 'Contact seller or IVS support for replacement verification.'
+      };
+    }
+
+    if (qrCode.status === QrStatus.ACTIVATED) {
+      const updated = await this.transition(qrCode.publicCode, QrStatus.GENUINE, 'QR code verified as genuine');
+      return this.genuineResponse(updated);
+    }
+
+    if (qrCode.status === QrStatus.GENUINE) {
+      return this.genuineResponse(qrCode);
+    }
+
+    if (qrCode.status === QrStatus.SUSPECT || qrCode.status === QrStatus.LOCKED || qrCode.status === QrStatus.RECALLED) {
+      return {
+        result: 'SUSPECT',
+        productSummary: qrCode.productSummary,
+        sellerSummary: qrCode.sellerSummary,
+        warningMessage: 'QR code requires additional review.',
+        supportAction: 'Open a support case and retain purchase evidence.'
+      };
+    }
+
+    if (qrCode.status === QrStatus.VOIDED) {
+      return {
+        result: 'VOIDED',
+        warningMessage: 'QR code has been voided and is no longer valid.',
+        supportAction: 'Contact IVS support if this product was recently purchased.'
+      };
+    }
+
+    if (qrCode.status === QrStatus.EXPIRED) {
+      return {
+        result: 'EXPIRED',
+        productSummary: qrCode.productSummary,
+        sellerSummary: qrCode.sellerSummary,
+        warningMessage: 'QR code has expired.',
+        supportAction: 'Contact seller or IVS support for replacement verification.'
+      };
+    }
+
+    return {
+      result: 'INVALID',
+      warningMessage: 'QR code is not active for public verification.',
+      supportAction: 'Verify with the seller before accepting the product.'
+    };
+  }
+
+  private async transition(publicCode: string, toStatus: QrStatus, reason: string, actorId?: string): Promise<QrCodeRecord> {
+    const existing = await this.repository.findByPublicCode(publicCode);
+
+    if (!existing) {
+      throw new Error(`QR code not found: ${publicCode}`);
+    }
+
+    assertQrStatusTransition(existing.status, toStatus);
+    const updated = await this.repository.updateStatus({
+      qrCodeId: existing.id,
+      status: toStatus,
+      activatedAt: toStatus === QrStatus.ACTIVATED ? new Date() : existing.activatedAt
+    });
+
+    await this.repository.appendStatusLog({
+      qrCodeId: existing.id,
+      fromStatus: existing.status,
+      toStatus,
+      reason,
+      actorId
+    });
+
+    await this.auditLogger.append({
+      actorId,
+      action: 'QR_STATUS_CHANGED',
+      entityType: 'qr_code',
+      entityId: existing.id,
+      before: { status: existing.status },
+      after: { status: toStatus },
+      reason
+    });
+
+    return updated;
+  }
+
+  private genuineResponse(qrCode: QrCodeRecord): PublicVerifyResponse {
+    return {
+      result: 'GENUINE',
+      productSummary: qrCode.productSummary,
+      sellerSummary: qrCode.sellerSummary
+    };
+  }
+}

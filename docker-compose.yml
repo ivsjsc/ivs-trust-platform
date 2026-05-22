@@ -1,0 +1,66 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ivs
+      POSTGRES_PASSWORD: ivs_password
+      POSTGRES_DB: ivs_trust_platform
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ivs -d ivs_trust_platform"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  api:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      DATABASE_URL: ${DATABASE_URL}
+      REDIS_URL: ${REDIS_URL}
+      QR_HMAC_KEYS: ${QR_HMAC_KEYS}
+      QR_HMAC_ACTIVE_KID: ${QR_HMAC_ACTIVE_KID}
+      QR_HMAC_ALGORITHM: ${QR_HMAC_ALGORITHM:-HMAC-SHA256}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    ports:
+      - "3000:3000"
+
+  worker:
+    build:
+      context: .
+      dockerfile: apps/worker/Dockerfile
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: ${DATABASE_URL}
+      REDIS_URL: ${REDIS_URL}
+      QR_HMAC_KEYS: ${QR_HMAC_KEYS}
+      QR_HMAC_ACTIVE_KID: ${QR_HMAC_ACTIVE_KID}
+      QR_HMAC_ALGORITHM: ${QR_HMAC_ALGORITHM:-HMAC-SHA256}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+volumes:
+  postgres_data:

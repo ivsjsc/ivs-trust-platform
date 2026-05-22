@@ -1,0 +1,51 @@
+{
+  "name": "ivs-trust-platform",
+  "version": "0.1.0",
+  "private": true,
+  "description": "IVS Trust Platform backend monorepo.",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "build": "npm run build --workspace @ivs/shared-types && npm run build --workspace @ivs/common && npm run build --workspace @ivs/audit-core && npm run build --workspace @ivs/auth-core && npm run build --workspace @ivs/qr-core && npm run build --workspace @ivs/api && npm run build --workspace @ivs/worker",
+    "lint": "eslint \"{apps,packages}/**/*.ts\"",
+    "test": "jest --runInBand",
+    "prisma:generate": "prisma generate",
+    "api:start": "npm run start --workspace @ivs/api",
+    "api:start:dev": "npm run start:dev --workspace @ivs/api",
+    "worker:start": "npm run start --workspace @ivs/worker"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "dependencies": {
+    "@nestjs/common": "^11.1.23",
+    "@nestjs/config": "^4.0.4",
+    "@nestjs/core": "^11.1.23",
+    "@nestjs/platform-express": "^11.1.23",
+    "@prisma/client": "^6.1.0",
+    "bullmq": "^5.34.0",
+    "ioredis": "^5.4.2",
+    "reflect-metadata": "^0.2.2",
+    "rxjs": "^7.8.1"
+  },
+  "devDependencies": {
+    "@nestjs/testing": "^11.1.23",
+    "@types/express": "^5.0.0",
+    "@types/jest": "^29.5.14",
+    "@types/node": "^22.10.2",
+    "@types/supertest": "^6.0.2",
+    "@typescript-eslint/eslint-plugin": "^8.18.2",
+    "@typescript-eslint/parser": "^8.18.2",
+    "eslint": "^8.57.1",
+    "eslint-config-prettier": "^9.1.0",
+    "jest": "^29.7.0",
+    "prettier": "^3.4.2",
+    "prisma": "^6.1.0",
+    "supertest": "^7.0.0",
+    "ts-jest": "^29.2.5",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2"
+  }
+}
