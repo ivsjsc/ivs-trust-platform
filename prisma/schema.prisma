@@ -11,18 +11,28 @@ enum KycStatus {
   DRAFT
   SUBMITTED
   IN_REVIEW
+  AUTO_CHECKING
+  NEED_MORE_INFO
+  MANUAL_REVIEW
   APPROVED
   REJECTED
   SUSPENDED
+  EXPIRED
 }
 
 enum ProductStatus {
   DRAFT
   PENDING_REVIEW
+  SUBMITTED
+  AI_REVIEWING
+  MODERATOR_REVIEWING
+  EXPERT_REVIEWING
   APPROVED
   REJECTED
+  NEED_MORE_INFO
   ACTIVE
   SUSPENDED
+  LOCKED
   ARCHIVED
 }
 
@@ -31,8 +41,22 @@ enum ModerationStatus {
   IN_REVIEW
   NEEDS_MORE_INFO
   APPROVED
+  SELLER_SUBMIT
+  AI_SCREENING
+  MODERATOR_REVIEW
+  EXPERT_REVIEW
+  APPROVED_FOR_QR
+  QR_ALLOWED
+  NEED_MORE_INFO
   REJECTED
   CLOSED
+}
+
+enum QrBatchRequestStatus {
+  PENDING_ADMIN_APPROVAL
+  APPROVED
+  REJECTED
+  QR_BATCH_CREATED
 }
 
 enum QrStatus {
@@ -165,6 +189,7 @@ model Seller {
 model SellerProfile {
   id              String   @id @default(uuid())
   sellerId        String   @unique @map("seller_id")
+  sellerType      String?  @map("seller_type")
   legalName       String?  @map("legal_name")
   taxCode         String?  @map("tax_code")
   countryCode     String?  @map("country_code")
@@ -186,6 +211,8 @@ model SellerKycCase {
   reviewedAt  DateTime? @map("reviewed_at")
   reviewerId  String?   @map("reviewer_id")
   decisionNote String?  @map("decision_note")
+  providerReference String? @map("provider_reference")
+  riskScore   Int?      @map("risk_score")
   metadata    Json?
   createdAt   DateTime  @default(now()) @map("created_at")
   updatedAt   DateTime  @updatedAt @map("updated_at")
@@ -193,6 +220,22 @@ model SellerKycCase {
   @@index([sellerId])
   @@index([status])
   @@map("seller_kyc_cases")
+}
+
+model SellerKycDecision {
+  id          String    @id @default(uuid())
+  caseId      String    @map("case_id")
+  fromStatus  KycStatus? @map("from_status")
+  toStatus    KycStatus @map("to_status")
+  decision    String
+  reason      String?
+  actorId     String?   @map("actor_id")
+  metadata    Json?
+  createdAt   DateTime  @default(now()) @map("created_at")
+
+  @@index([caseId])
+  @@index([actorId])
+  @@map("seller_kyc_decisions")
 }
 
 model SellerDocument {
@@ -217,7 +260,11 @@ model Product {
   sellerId    String        @map("seller_id")
   code        String        @unique
   name        String
+  brand       String?
+  category    String?
   description String?
+  publicRef   String?       @map("public_ref")
+  version     Int           @default(1)
   status      ProductStatus @default(DRAFT)
   metadata    Json?
   createdAt   DateTime      @default(now()) @map("created_at")
@@ -247,6 +294,9 @@ model ProductBatch {
   productId   String   @map("product_id")
   skuId       String   @map("sku_id")
   batchCode   String   @unique @map("batch_code")
+  quantity    Int?
+  usesSerials Boolean  @default(false) @map("uses_serials")
+  status      String   @default("ACTIVE")
   producedAt  DateTime? @map("produced_at")
   expiresAt   DateTime? @map("expires_at")
   metadata    Json?
@@ -256,6 +306,34 @@ model ProductBatch {
   @@index([productId])
   @@index([skuId])
   @@map("product_batches")
+}
+
+model ProductDocument {
+  id          String   @id @default(uuid())
+  productId   String   @map("product_id")
+  documentType String  @map("document_type")
+  storageKey  String   @map("storage_key")
+  checksum    String?
+  metadata    Json?
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  @@index([productId])
+  @@map("product_documents")
+}
+
+model ProductImage {
+  id          String   @id @default(uuid())
+  productId   String   @map("product_id")
+  storageKey  String   @map("storage_key")
+  checksum    String?
+  sortOrder   Int      @default(0) @map("sort_order")
+  metadata    Json?
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  @@index([productId])
+  @@map("product_images")
 }
 
 model ProductSerial {
@@ -318,6 +396,44 @@ model ModerationDecision {
 
   @@index([caseId])
   @@map("moderation_decisions")
+}
+
+model ModerationComment {
+  id          String   @id @default(uuid())
+  caseId      String   @map("case_id")
+  authorId    String?  @map("author_id")
+  body        String
+  visibility  String   @default("INTERNAL")
+  metadata    Json?
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  @@index([caseId])
+  @@map("moderation_comments")
+}
+
+model QrBatchRequest {
+  id          String               @id @default(uuid())
+  sellerId    String               @map("seller_id")
+  productId   String               @map("product_id")
+  skuId       String               @map("sku_id")
+  productBatchId String            @map("product_batch_id")
+  quantity    Int
+  serialNos   Json?                @map("serial_nos")
+  status      QrBatchRequestStatus @default(PENDING_ADMIN_APPROVAL)
+  reasons     Json?
+  qrBatchId   String?              @map("qr_batch_id")
+  requestedBy String?              @map("requested_by")
+  reviewedBy  String?              @map("reviewed_by")
+  reviewedAt  DateTime?            @map("reviewed_at")
+  metadata    Json?
+  createdAt   DateTime             @default(now()) @map("created_at")
+  updatedAt   DateTime             @updatedAt @map("updated_at")
+
+  @@index([sellerId])
+  @@index([productId])
+  @@index([productBatchId])
+  @@index([status])
+  @@map("qr_batch_requests")
 }
 
 model QrBatch {

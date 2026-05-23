@@ -31,7 +31,14 @@ npm run prisma:migrate:deploy
 - `sellers`
 - `seller_profiles`
 - `seller_kyc_cases`
+- `seller_kyc_decisions`
 - `seller_documents`
+
+KYC status lifecycle:
+
+`DRAFT -> SUBMITTED -> AUTO_CHECKING -> MANUAL_REVIEW -> APPROVED`
+
+Additional states are `NEED_MORE_INFO`, `REJECTED`, `SUSPENDED`, and `EXPIRED`. KYC decisions are append-style review records; sensitive provider responses must be redacted before storage.
 
 ## Product
 
@@ -39,16 +46,32 @@ npm run prisma:migrate:deploy
 - `product_skus`
 - `product_batches`
 - `product_serials`
+- `product_documents`
+- `product_images`
+
+Product status lifecycle:
+
+`DRAFT -> SUBMITTED -> AI_REVIEWING -> MODERATOR_REVIEWING -> EXPERT_REVIEWING -> APPROVED`
+
+Additional states are `REJECTED`, `NEED_MORE_INFO`, `LOCKED`, and `ARCHIVED`. Approved product fields that affect QR product hashes require a future revision/version path before mutation.
 
 ## Moderation
 
 - `moderation_cases`
 - `moderation_steps`
 - `moderation_decisions`
+- `moderation_comments`
+
+Moderation status lifecycle:
+
+`SELLER_SUBMIT -> AI_SCREENING -> MODERATOR_REVIEW -> EXPERT_REVIEW -> APPROVED_FOR_QR -> QR_ALLOWED`
+
+Reject and need-more-info paths end or pause the workflow before QR issuance.
 
 ## QRVerified
 
 - `qr_batches`
+- `qr_batch_requests`
 - `qr_codes`
 - `qr_status_logs`
 - `qr_print_jobs`
@@ -60,6 +83,8 @@ npm run prisma:migrate:deploy
 `CREATED -> PENDING_PRINT -> PRINTED -> ACTIVATED -> GENUINE`
 
 Risk and terminal states include `SUSPECT`, `INVALID`, `VOIDED`, `EXPIRED`, `LOCKED`, and `RECALLED`.
+
+`qr_batch_requests` stores seller QR issuance requests. Admin approval creates the QR batch and generated QR codes through QR Core. Sellers cannot generate QR directly.
 
 ## Scanning And Risk
 

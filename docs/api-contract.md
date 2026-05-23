@@ -78,3 +78,65 @@ All admin QR batch endpoints require the admin guard placeholder. The developmen
 - `GET /v1/admin/qr-codes/:publicCode`
 
 Admin responses do not include QR token, signature, product hash, or HMAC key id. Batch and QR lifecycle operations call QR Core service and append audit logs.
+
+## Seller KYC API
+
+- `POST /v1/sellers/register`
+- `GET /v1/sellers/me`
+- `PATCH /v1/sellers/me/profile`
+- `POST /v1/sellers/me/kyc/submit`
+- `GET /v1/sellers/me/kyc`
+- `POST /v1/admin/seller-kyc/:caseId/approve`
+- `POST /v1/admin/seller-kyc/:caseId/reject`
+- `POST /v1/admin/seller-kyc/:caseId/request-more-info`
+- `POST /v1/admin/seller-kyc/:caseId/suspend`
+
+KYC uses document metadata only. Mock eKYC provider output is redacted and no raw biometric data is stored.
+
+## Product And Moderation API
+
+- `POST /v1/products`
+- `GET /v1/products/:id`
+- `PATCH /v1/products/:id`
+- `POST /v1/products/:id/submit`
+- `POST /v1/products/:id/skus`
+- `POST /v1/products/:id/batches`
+- `POST /v1/products/:id/documents`
+- `GET /v1/sellers/me/products`
+- `GET /v1/admin/moderation/cases`
+- `GET /v1/admin/moderation/cases/:id`
+- `POST /v1/admin/moderation/cases/:id/ai-screen`
+- `POST /v1/admin/moderation/cases/:id/moderator-approve`
+- `POST /v1/admin/moderation/cases/:id/moderator-reject`
+- `POST /v1/admin/moderation/cases/:id/expert-approve`
+- `POST /v1/admin/moderation/cases/:id/expert-reject`
+- `POST /v1/admin/moderation/cases/:id/request-more-info`
+
+Moderator approval is accepted only after AI screening. Expert approval is accepted only after moderator approval. Product becomes `APPROVED` only after expert approval.
+
+## QR Batch Request API
+
+- `POST /v1/sellers/me/products/:productId/qr-batches/request`
+- `GET /v1/admin/qr-batch-requests`
+- `GET /v1/admin/qr-batch-requests/:id`
+- `POST /v1/admin/qr-batch-requests/:id/approve`
+- `POST /v1/admin/qr-batch-requests/:id/reject`
+
+Blocked request response:
+
+```json
+{
+  "allowed": false,
+  "reasons": ["SELLER_KYC_NOT_APPROVED", "PRODUCT_NOT_APPROVED"]
+}
+```
+
+Allowed request response:
+
+```json
+{
+  "allowed": true,
+  "qrBatchRequestId": "request-id",
+  "status": "PENDING_ADMIN_APPROVAL"
+}
+```

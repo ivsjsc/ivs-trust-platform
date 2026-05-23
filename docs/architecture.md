@@ -23,13 +23,18 @@ This repository starts with QRVerified Core and prepares the backend for broader
 
 ```mermaid
 flowchart LR
-  A["Create QR batch"] --> B["Generate QR codes"]
-  B --> C["Print workflow"]
-  C --> D["Activate QR code"]
-  D --> E["Public verify"]
-  E --> F["Scan log"]
-  D --> G["Audit log"]
-  E --> G
+  A["Seller KYC approved"] --> B["Product submitted"]
+  B --> C["AI screening"]
+  C --> D["Moderator review"]
+  D --> E["Expert review"]
+  E --> F["QR batch request"]
+  F --> G["Admin approval"]
+  G --> H["QR Core creates batch/codes"]
+  H --> I["Print and activate"]
+  I --> J["Public verify"]
+  J --> K["Scan log"]
+  G --> L["Audit log"]
+  J --> L
 ```
 
 ## State Model
@@ -50,6 +55,23 @@ Internal QR batch operations are exposed only through guarded admin endpoints un
 
 The current `AdminGuard` is a placeholder for RBAC. It requires an admin role header in development and must be replaced with the production auth/RBAC guard before public deployment.
 
+## Phase 2 Trust Gate
+
+QR issuance now goes through a request-and-approval gate:
+
+- Seller KYC must be `APPROVED`.
+- Product must be `APPROVED` by the three-layer moderation workflow.
+- Product batch must be valid and active.
+- Serials must be valid when the batch requires serial-level issuance.
+
+Seller endpoints can request QR batches, but only admin approval calls QR Core generation.
+
+## Seller KYC And Product Moderation
+
+Seller KYC uses `EKycProvider` with `MockEKycProvider` in this phase. It stores document metadata and redacted provider output only; raw biometric data and sensitive raw provider payloads are out of scope.
+
+Product moderation uses `AivyAiModerationProvider` with `MockAivyAiModerationProvider`. The enforced sequence is AI screening, moderator review, then expert review. Moderator and expert actions cannot skip earlier steps.
+
 ## Anti-Clone Race Hardening
 
 Public verification uses Redis for the scan-frequency anti-clone rule. Each eligible scan increments an atomic counter with key `qrscan:{publicCode}:{windowStart}`. When the counter exceeds the threshold, only the process that acquires `qrscan:suspect-lock:{qrCodeId}:{windowStart}` with `SET NX EX` may mark the QR `SUSPECT`.
@@ -65,4 +87,6 @@ Audit writes go through `AuditLogService` or `AuditLogger.append()`. The reposit
 The first implementation includes only interfaces and mocks for external capabilities. Real providers must be added behind adapters so QR Core remains testable and deterministic.
 
 - Blockchain anchoring: `BlockchainAnchoringAdapter`, `MockBlockchainAnchoringAdapter`
-- Identity/KYC, payment, banking, logistics: reserved module boundaries only
+- KYC: `EKycProvider`, `MockEKycProvider`
+- Product AI screening: `AivyAiModerationProvider`, `MockAivyAiModerationProvider`
+- VNeID, CSDL dân cư, CCCD chip extraction, face matching, business registry, payment, banking, PSP, logistics, and real blockchain integrations are reserved behind adapters for later phases.
