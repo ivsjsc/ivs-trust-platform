@@ -377,6 +377,7 @@ model QrStatusLog {
   createdAt   DateTime @default(now()) @map("created_at")
 
   @@index([qrCodeId])
+  @@index([qrCodeId, createdAt])
   @@index([toStatus])
   @@map("qr_status_logs")
 }
@@ -417,6 +418,7 @@ model ScanLog {
   createdAt       DateTime @default(now()) @map("created_at")
 
   @@index([qrCodeId])
+  @@index([qrCodeId, createdAt])
   @@index([publicCode])
   @@index([createdAt])
   @@index([ipHash])
@@ -453,13 +455,16 @@ model ScanLocation {
 model ScanRiskEvent {
   id          String   @id @default(uuid())
   scanLogId   String   @map("scan_log_id")
+  qrCodeId    String?  @map("qr_code_id")
   ruleCode    String   @map("rule_code")
   severity    String
   message     String
+  dedupeKey   String?  @unique @map("dedupe_key")
   metadata    Json?
   createdAt   DateTime @default(now()) @map("created_at")
 
   @@index([scanLogId])
+  @@index([qrCodeId, createdAt])
   @@map("scan_risk_events")
 }
 
@@ -639,6 +644,7 @@ model AuditLog {
   createdAt   DateTime @default(now()) @map("created_at")
 
   @@index([entityType, entityId])
+  @@index([entityType, entityId, createdAt])
   @@index([actorId])
   @@index([createdAt])
   @@map("audit_logs")

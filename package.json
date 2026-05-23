@@ -13,6 +13,8 @@
     "test": "jest --runInBand",
     "prisma:generate": "prisma generate",
     "prisma:migrate:dev": "prisma migrate dev",
+    "prisma:migrate:deploy": "prisma migrate deploy",
+    "prisma:studio": "prisma studio",
     "start:dev": "npm run start:dev --workspace @ivs/api",
     "api:start": "npm run start --workspace @ivs/api",
     "api:start:dev": "npm run start:dev --workspace @ivs/api",

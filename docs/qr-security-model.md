@@ -64,11 +64,14 @@ Public verification does not trust client data. It:
 
 The first rule is scan-frequency based:
 
-- Count scans for the same `publicCode` within `SCAN_FREQUENCY_WINDOW_SECONDS`.
-- If the count exceeds `SCAN_FREQUENCY_MAX_SCANS`, mark the QR as `SUSPECT`.
+- Increment Redis counter `qrscan:{publicCode}:{windowStart}` with atomic `INCR`.
+- Use `ANTI_CLONE_WINDOW_SECONDS` and `ANTI_CLONE_MAX_SCANS_PER_WINDOW`.
+- If the count exceeds the threshold, acquire `qrscan:suspect-lock:{qrCodeId}:{windowStart}` with `SET NX EX`.
+- Only the process that acquires the lock may mark the QR as `SUSPECT`.
 - Do not automatically `VOID`.
-- Append a `scan_risk_event`.
+- Append one `scan_risk_event` using dedupe key `SCAN_FREQUENCY:{qrCodeId}:{windowStart}`.
 - Append an audit log for the QR status change.
+- If Redis is unavailable, continue public verification and skip automatic suspect marking. Do not use local process memory as a fallback for anti-clone decisions.
 
 Scan logs store hashed IP and hashed device fingerprint. Raw IP is optional and is not stored by the current request path.
 
@@ -82,4 +85,4 @@ Public API returns only:
 - `warningMessage`
 - `supportAction`
 
-It must not return signatures, HMAC key ids, product hash, internal IDs beyond public summaries, raw audit data, or database records.
+It must not return signatures, HMAC key ids, product hash, internal database IDs, raw audit data, KYC data, internal status flags, or database records. Product and seller summaries contain only public display fields such as product name, brand, SKU code, batch code, public reference, seller display name, and verified status.

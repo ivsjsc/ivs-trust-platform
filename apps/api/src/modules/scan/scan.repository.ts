@@ -1,4 +1,5 @@
 import { createHash } from 'crypto';
+import { Prisma } from '@prisma/client';
 import type { PublicVerifyResult } from '@ivs/shared-types';
 import { QrStatus } from '@ivs/shared-types';
 import { PrismaService } from '../../infrastructure/prisma/prisma.service';
@@ -30,9 +31,11 @@ export interface ScanLogRecord extends ScanLogInput {
 
 export interface ScanRiskEventInput {
   scanLogId: string;
+  qrCodeId?: string;
   ruleCode: string;
   severity: string;
   message: string;
+  dedupeKey?: string;
   metadata?: Record<string, unknown>;
 }
 
@@ -69,6 +72,14 @@ export class InMemoryScanLogRepository implements ScanLogRepository {
   }
 
   async appendRiskEvent(input: ScanRiskEventInput): Promise<ScanRiskEventRecord> {
+    if (input.dedupeKey) {
+      const existing = this.riskEvents.find((event) => event.dedupeKey === input.dedupeKey);
+
+      if (existing) {
+        return existing;
+      }
+    }
+
     const record = {
       ...input,
       id: `risk_${this.riskEvents.length + 1}`,
@@ -145,28 +156,64 @@ export class PrismaScanLogRepository implements ScanLogRepository {
   }
 
   async appendRiskEvent(input: ScanRiskEventInput): Promise<ScanRiskEventRecord> {
-    const row = await this.prisma.scanRiskEvent.create({
-      data: {
-        scanLogId: input.scanLogId,
-        ruleCode: input.ruleCode,
-        severity: input.severity,
-        message: input.message,
-        metadata: input.metadata as any
-      }
-    });
+    try {
+      const row = await this.prisma.scanRiskEvent.create({
+        data: {
+          scanLogId: input.scanLogId,
+          qrCodeId: input.qrCodeId,
+          ruleCode: input.ruleCode,
+          severity: input.severity,
+          message: input.message,
+          dedupeKey: input.dedupeKey,
+          metadata: input.metadata as any
+        }
+      });
 
-    return {
-      id: row.id,
-      scanLogId: row.scanLogId,
-      ruleCode: row.ruleCode,
-      severity: row.severity,
-      message: row.message,
-      metadata: row.metadata as Record<string, unknown> | undefined,
-      createdAt: row.createdAt
-    };
+      return toScanRiskEventRecord(row);
+    } catch (error) {
+      if (input.dedupeKey && isUniqueConstraintError(error)) {
+        const existing = await this.prisma.scanRiskEvent.findUnique({
+          where: { dedupeKey: input.dedupeKey }
+        });
+
+        if (existing) {
+          return toScanRiskEventRecord(existing);
+        }
+      }
+
+      throw error;
+    }
   }
 }
 
 function hashForIndex(value: string): string {
   return createHash('sha256').update(value, 'utf8').digest('hex');
+}
+
+function toScanRiskEventRecord(row: {
+  id: string;
+  scanLogId: string;
+  qrCodeId: string | null;
+  ruleCode: string;
+  severity: string;
+  message: string;
+  dedupeKey: string | null;
+  metadata: unknown;
+  createdAt: Date;
+}): ScanRiskEventRecord {
+  return {
+    id: row.id,
+    scanLogId: row.scanLogId,
+    qrCodeId: row.qrCodeId ?? undefined,
+    ruleCode: row.ruleCode,
+    severity: row.severity,
+    message: row.message,
+    dedupeKey: row.dedupeKey ?? undefined,
+    metadata: row.metadata as Record<string, unknown> | undefined,
+    createdAt: row.createdAt
+  };
+}
+
+function isUniqueConstraintError(error: unknown): boolean {
+  return error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002';
 }

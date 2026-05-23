@@ -93,4 +93,27 @@ describe('QR status lifecycle', () => {
     expect(codes.map((code) => code.status)).toEqual([QrStatus.ACTIVATED, QrStatus.ACTIVATED]);
     expect(auditLogger.all().some((entry) => entry.action === 'QR_BATCH_STATUS_CHANGED')).toBe(true);
   });
+
+  it('does not append duplicate status or audit logs for idempotent suspect marking', async () => {
+    const repository = new InMemoryQrRepository();
+    const auditLogger = new InMemoryAuditLogger();
+    const service = new QrCoreService(repository, new StaticHmacKeyProvider({ v1: 'secret' }, 'v1'), auditLogger);
+    const qrCode = await service.createQrCode({
+      productId: 'product_suspect',
+      skuId: 'sku_suspect',
+      batchId: 'batch_suspect',
+      serialNo: 'serial_suspect',
+      sellerId: 'seller_suspect',
+      createdTimestamp: '2026-01-01T00:00:00.000Z'
+    });
+    await service.markPendingPrint(qrCode.publicCode, 'admin_1');
+    await service.markPrinted(qrCode.publicCode, 'admin_1');
+    await service.activateQrCode(qrCode.publicCode, 'admin_1');
+
+    await service.markSuspect(qrCode.publicCode, 'system:anti-clone');
+    await service.markSuspect(qrCode.publicCode, 'system:anti-clone');
+
+    expect(repository.allStatusLogs().filter((log) => log.toStatus === QrStatus.SUSPECT)).toHaveLength(1);
+    expect(auditLogger.all().filter((entry) => entry.after?.status === QrStatus.SUSPECT)).toHaveLength(1);
+  });
 });

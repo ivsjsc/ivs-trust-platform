@@ -12,18 +12,17 @@
 {
   "result": "GENUINE",
   "productSummary": {
-    "productId": "product_1",
-    "skuId": "sku_1",
-    "batchId": "batch_1",
-    "serialNo": "serial_1",
     "name": "Example product",
+    "brand": "Example brand",
+    "batchCode": "BATCH-1",
     "skuCode": "SKU-1"
   },
   "sellerSummary": {
-    "sellerId": "seller_1",
     "displayName": "Example seller",
     "verified": true
-  }
+  },
+  "warningMessage": null,
+  "supportAction": null
 }
 ```
 
@@ -62,4 +61,20 @@ Client-supplied identity headers are not trusted as user identity.
 
 ### Anti-Clone Behavior
 
-If a QR is scanned more than the configured threshold in a short window, the endpoint marks it `SUSPECT`, writes a `scan_risk_event`, and returns a `SUSPECT` response. It never voids a QR automatically.
+If a QR is scanned more than the configured threshold in a short window, Redis atomic counters and a `SET NX EX` lock ensure only one process marks it `SUSPECT`. The endpoint writes one deduped `scan_risk_event` for the QR/window and returns a `SUSPECT` response. It never voids a QR automatically. If Redis is unavailable, verification still returns the current QR status and skips automatic suspect marking.
+
+## Admin QR Batch API
+
+All admin QR batch endpoints require the admin guard placeholder. The development placeholder accepts `x-admin-role: admin`; production must replace this with the real RBAC guard.
+
+- `POST /v1/admin/qr-batches`
+- `POST /v1/admin/qr-batches/:id/generate`
+- `POST /v1/admin/qr-batches/:id/pending-print`
+- `POST /v1/admin/qr-batches/:id/printed`
+- `POST /v1/admin/qr-batches/:id/activate`
+- `POST /v1/admin/qr-batches/:id/lock`
+- `POST /v1/admin/qr-batches/:id/void`
+- `GET /v1/admin/qr-batches/:id`
+- `GET /v1/admin/qr-codes/:publicCode`
+
+Admin responses do not include QR token, signature, product hash, or HMAC key id. Batch and QR lifecycle operations call QR Core service and append audit logs.

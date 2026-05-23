@@ -3,7 +3,8 @@ import { QrCoreService } from '@ivs/qr-core';
 import type { PublicVerifyResponse } from '@ivs/shared-types';
 import { QrStatus } from '@ivs/shared-types';
 import type { Request } from 'express';
-import { SCAN_FREQUENCY_RULE_CODE, ScanFrequencyAnomalyService } from '../scan/scan-frequency-anomaly.service';
+import { AntiCloneScanCounterService } from '../scan/anti-clone-scan-counter.service';
+import { SCAN_FREQUENCY_RULE_CODE } from '../scan/scan-frequency-anomaly.service';
 import { ScanService } from '../scan/scan.service';
 import { QR_CORE_SERVICE } from './qr-core.tokens';
 import { VerifyRateLimitGuard } from './verify-rate-limit.guard';
@@ -13,7 +14,7 @@ export class VerifyController {
   constructor(
     @Inject(QR_CORE_SERVICE) private readonly qrCoreService: QrCoreService,
     private readonly scanService: ScanService,
-    private readonly scanFrequencyAnomalyService: ScanFrequencyAnomalyService
+    private readonly antiCloneScanCounterService: AntiCloneScanCounterService
   ) {}
 
   @Get(':publicCode')
@@ -27,18 +28,19 @@ export class VerifyController {
           ruleCode: string;
           severity: string;
           message: string;
+          qrCodeId: string;
+          dedupeKey: string;
           metadata: Record<string, unknown>;
         }
       | undefined;
 
     if (verification.qrCodeId && isFrequencyCheckEligible(verification.qrStatus)) {
-      const windowSeconds = this.scanFrequencyAnomalyService.getWindowSeconds();
-      const maxScans = this.scanFrequencyAnomalyService.getMaxScans();
-      const previousCount = await this.scanService.countRecentScans(publicCode, windowSeconds);
-      const count = previousCount + 1;
-      const anomaly = this.scanFrequencyAnomalyService.evaluate({ count, maxScans, windowSeconds });
+      const antiCloneResult = await this.antiCloneScanCounterService.recordScan({
+        publicCode,
+        qrCodeId: verification.qrCodeId
+      });
 
-      if (anomaly.anomalous) {
+      if (antiCloneResult.exceeded && antiCloneResult.lockAcquired) {
         const suspectQr = await this.qrCoreService.markSuspect(
           publicCode,
           'system:anti-clone',
@@ -52,10 +54,13 @@ export class VerifyController {
           message: 'QR code scan frequency exceeded the configured threshold.',
           metadata: {
             publicCode,
-            count,
-            maxScans,
-            windowSeconds
-          }
+            count: antiCloneResult.count,
+            maxScans: antiCloneResult.maxScans,
+            windowSeconds: antiCloneResult.windowSeconds,
+            windowStart: antiCloneResult.windowStart
+          },
+          qrCodeId: verification.qrCodeId,
+          dedupeKey: antiCloneResult.dedupeKey
         };
       }
     }

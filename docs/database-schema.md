@@ -2,6 +2,22 @@
 
 The initial Prisma schema is in `prisma/schema.prisma` and targets PostgreSQL.
 
+## Migration Policy
+
+Development uses:
+
+```bash
+npm run prisma:migrate:dev
+```
+
+Production uses:
+
+```bash
+npm run prisma:migrate:deploy
+```
+
+`prisma db push` is not part of the production path.
+
 ## Identity And Access
 
 - `users`
@@ -59,6 +75,18 @@ Scan logs store only fields needed for verification auditability: timestamp, ind
 
 `scan_risk_events` stores anti-clone rule hits such as `SCAN_FREQUENCY_ANOMALY`.
 
+Anti-clone risk events include:
+
+- `qr_code_id`: QR-level lookup for risk investigations
+- `dedupe_key`: unique key such as `SCAN_FREQUENCY:{qrCodeId}:{windowStart}`
+
+Important scan indexes:
+
+- `scan_logs(qr_code_id, created_at)`
+- `scan_logs(ip_hash)`
+- `scan_logs(device_fingerprint_hash)`
+- `scan_risk_events(qr_code_id, created_at)`
+
 ## Commerce
 
 - `orders`
@@ -77,4 +105,28 @@ Scan logs store only fields needed for verification auditability: timestamp, ind
 - `webhook_events`
 - `notifications`
 
-Audit logs are append-only at the application service layer. Database-level immutability triggers can be added in a later migration when operational policy is finalized.
+Audit logs are append-only at the application service and repository layer. The repository exposes only create and find operations.
+
+Important audit indexes:
+
+- `audit_logs(entity_type, entity_id, created_at)`
+- `audit_logs(actor_id)`
+
+Recommended SQL trigger for a future hardening migration:
+
+```sql
+CREATE OR REPLACE FUNCTION prevent_audit_log_mutation()
+RETURNS trigger AS $$
+BEGIN
+  RAISE EXCEPTION 'audit_logs are append-only';
+END;
+$$ LANGUAGE plpgsql;
+
+CREATE TRIGGER audit_logs_no_update
+BEFORE UPDATE ON audit_logs
+FOR EACH ROW EXECUTE FUNCTION prevent_audit_log_mutation();
+
+CREATE TRIGGER audit_logs_no_delete
+BEFORE DELETE ON audit_logs
+FOR EACH ROW EXECUTE FUNCTION prevent_audit_log_mutation();
+```

@@ -6,7 +6,7 @@ services:
       POSTGRES_PASSWORD: ivs_password
       POSTGRES_DB: ivs_trust_platform
     ports:
-      - "5432:5432"
+      - "${POSTGRES_PORT:-5432}:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
@@ -18,7 +18,7 @@ services:
   redis:
     image: redis:7-alpine
     ports:
-      - "6379:6379"
+      - "${REDIS_PORT:-6379}:6379"
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 10s
@@ -43,6 +43,8 @@ services:
       RATE_LIMIT_MAX_REQUESTS: ${RATE_LIMIT_MAX_REQUESTS:-60}
       SCAN_FREQUENCY_WINDOW_SECONDS: ${SCAN_FREQUENCY_WINDOW_SECONDS:-60}
       SCAN_FREQUENCY_MAX_SCANS: ${SCAN_FREQUENCY_MAX_SCANS:-5}
+      ANTI_CLONE_WINDOW_SECONDS: ${ANTI_CLONE_WINDOW_SECONDS:-60}
+      ANTI_CLONE_MAX_SCANS_PER_WINDOW: ${ANTI_CLONE_MAX_SCANS_PER_WINDOW:-5}
     depends_on:
       postgres:
         condition: service_healthy

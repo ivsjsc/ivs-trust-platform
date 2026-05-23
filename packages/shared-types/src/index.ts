@@ -85,19 +85,37 @@ export interface ProductSummary {
   batchId?: string;
   serialNo?: string;
   name?: string;
+  brand?: string;
   skuCode?: string;
+  batchCode?: string;
+  publicRef?: string;
 }
 
 export interface SellerSummary {
   sellerId: string;
   displayName?: string;
   verified?: boolean;
+  publicRef?: string;
+}
+
+export interface PublicProductSummary {
+  name?: string;
+  brand?: string;
+  skuCode?: string;
+  batchCode?: string;
+  publicRef?: string;
+}
+
+export interface PublicSellerSummary {
+  displayName?: string;
+  verified?: boolean;
+  publicRef?: string;
 }
 
 export interface PublicVerifyResponse {
   result: PublicVerifyResult;
-  productSummary?: ProductSummary;
-  sellerSummary?: SellerSummary;
-  warningMessage?: string;
-  supportAction?: string;
+  productSummary?: PublicProductSummary;
+  sellerSummary?: PublicSellerSummary;
+  warningMessage?: string | null;
+  supportAction?: string | null;
 }

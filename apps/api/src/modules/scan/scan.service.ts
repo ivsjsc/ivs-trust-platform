@@ -41,9 +41,11 @@ export class ScanService {
 
   async recordRiskEvent(input: {
     scanLogId: string;
+    qrCodeId?: string;
     ruleCode: string;
     severity: string;
     message: string;
+    dedupeKey?: string;
     metadata?: Record<string, unknown>;
   }): Promise<ScanRiskEventRecord> {
     return this.scanLogRepository.appendRiskEvent(input);

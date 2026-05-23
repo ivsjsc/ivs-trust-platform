@@ -8,6 +8,7 @@ import {
 } from '@ivs/qr-core';
 import { PrismaService } from '../../infrastructure/prisma/prisma.service';
 import { ScanModule } from '../scan/scan.module';
+import { PrismaAuditLogRepository } from '../audit-log/audit-log.repository';
 import { AUDIT_LOGGER, HMAC_KEY_PROVIDER, QR_CORE_SERVICE, QR_REPOSITORY } from './qr-core.tokens';
 import { PrismaAuditLogger } from './prisma-audit.logger';
 import { PrismaQrRepository } from './prisma-qr.repository';
@@ -34,7 +35,9 @@ import { VerifyRateLimitGuard } from './verify-rate-limit.guard';
     {
       provide: AUDIT_LOGGER,
       useFactory: (prisma: PrismaService) =>
-        process.env.USE_IN_MEMORY_REPOSITORIES === 'true' ? new InMemoryAuditLogger() : new PrismaAuditLogger(prisma),
+        process.env.USE_IN_MEMORY_REPOSITORIES === 'true'
+          ? new InMemoryAuditLogger()
+          : new PrismaAuditLogger(new PrismaAuditLogRepository(prisma)),
       inject: [PrismaService]
     },
     {

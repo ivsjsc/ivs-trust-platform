@@ -1,6 +1,14 @@
 import type { AuditLogger } from '@ivs/audit-core';
 import { generatePublicCode, isoTimestamp } from '@ivs/common';
-import { PrintBatchStatus, ProductSummary, PublicVerifyResponse, QrStatus, SellerSummary } from '@ivs/shared-types';
+import {
+  PrintBatchStatus,
+  ProductSummary,
+  PublicProductSummary,
+  PublicSellerSummary,
+  PublicVerifyResponse,
+  QrStatus,
+  SellerSummary
+} from '@ivs/shared-types';
 import type { BlockchainAnchoringAdapter } from './blockchain-anchoring.adapter';
 import { assertQrStatusTransition } from './lifecycle';
 import { ProductHashInput, generateProductHash } from './product-hash';
@@ -34,8 +42,8 @@ export interface VerifyQrCodeDetails {
   publicCode: string;
   qrCodeId?: string;
   qrStatus?: QrStatus;
-  productSummary?: ProductSummary;
-  sellerSummary?: SellerSummary;
+  productSummary?: PublicProductSummary;
+  sellerSummary?: PublicSellerSummary;
 }
 
 export class QrCoreService {
@@ -97,7 +105,26 @@ export class QrCoreService {
       });
     }
 
+    await this.auditLogger.append({
+      action: 'QR_BATCH_GENERATED',
+      entityType: 'qr_batch',
+      entityId: input.batchRecordId,
+      after: { qrCodeCount: codes.length }
+    });
+
     return codes;
+  }
+
+  async getBatch(batchId: string): Promise<QrBatchRecord | undefined> {
+    return this.repository.findBatchById(batchId);
+  }
+
+  async getQrCodeByPublicCode(publicCode: string): Promise<QrCodeRecord | undefined> {
+    return this.repository.findByPublicCode(publicCode);
+  }
+
+  async getCodesByBatchId(batchId: string): Promise<QrCodeRecord[]> {
+    return this.repository.findCodesByBatchId(batchId);
   }
 
   async markBatchPendingPrint(batchId: string, actorId?: string): Promise<QrBatchRecord> {
@@ -239,11 +266,7 @@ export class QrCoreService {
     if (!qrCode) {
       return {
         publicCode,
-        response: {
-          result: 'INVALID',
-          warningMessage: 'QR code is not recognized by IVS Trust Platform.',
-          supportAction: 'Contact support if you believe this product is genuine.'
-        }
+        response: invalidVerifyResponse()
       };
     }
 
@@ -254,11 +277,7 @@ export class QrCoreService {
         publicCode,
         qrCodeId: qrCode.id,
         qrStatus: qrCode.status,
-        response: {
-          result: 'INVALID',
-          warningMessage: 'QR code cannot be verified.',
-          supportAction: 'Contact support with the QR code photo and purchase evidence.'
-        }
+        response: invalidVerifyResponse()
       };
     }
 
@@ -318,8 +337,8 @@ export class QrCoreService {
 
     return toDetails(qrCode, {
       result: 'INVALID',
-      warningMessage: 'QR code is not active for public verification.',
-      supportAction: 'Verify with the seller before accepting the product.'
+      warningMessage: 'QR code cannot be verified.',
+      supportAction: 'Contact IVS support with the QR code photo and purchase evidence.'
     });
   }
 
@@ -328,6 +347,10 @@ export class QrCoreService {
 
     if (!existing) {
       throw new Error(`QR code not found: ${publicCode}`);
+    }
+
+    if (existing.status === toStatus) {
+      return existing;
     }
 
     assertQrStatusTransition(existing.status, toStatus);
@@ -391,15 +414,13 @@ export class QrCoreService {
       return {
         result: 'GENUINE',
         productSummary: sanitizeProductSummary(qrCode.productSummary),
-        sellerSummary: sanitizeSellerSummary(qrCode.sellerSummary)
+        sellerSummary: sanitizeSellerSummary(qrCode.sellerSummary),
+        warningMessage: null,
+        supportAction: null
       };
     }
 
-    return {
-      result: 'INVALID',
-      warningMessage: 'QR code is not active for public verification.',
-      supportAction: 'Verify with the seller before accepting the product.'
-    };
+    return invalidVerifyResponse();
   }
 
   private async transitionBatch(input: {
@@ -461,29 +482,36 @@ function toDetails(qrCode: QrCodeRecord, response: PublicVerifyResponse, qrStatu
   };
 }
 
-function sanitizeProductSummary(summary: ProductSummary | undefined): ProductSummary | undefined {
+function sanitizeProductSummary(summary: ProductSummary | undefined): PublicProductSummary | undefined {
   if (!summary) {
     return undefined;
   }
 
   return {
-    productId: summary.productId,
-    skuId: summary.skuId,
-    batchId: summary.batchId,
-    serialNo: summary.serialNo,
     name: summary.name,
-    skuCode: summary.skuCode
+    brand: summary.brand,
+    skuCode: summary.skuCode,
+    batchCode: summary.batchCode,
+    publicRef: summary.publicRef
   };
 }
 
-function sanitizeSellerSummary(summary: SellerSummary | undefined): SellerSummary | undefined {
+function sanitizeSellerSummary(summary: SellerSummary | undefined): PublicSellerSummary | undefined {
   if (!summary) {
     return undefined;
   }
 
   return {
-    sellerId: summary.sellerId,
     displayName: summary.displayName,
-    verified: summary.verified
+    verified: summary.verified,
+    publicRef: summary.publicRef
+  };
+}
+
+function invalidVerifyResponse(): PublicVerifyResponse {
+  return {
+    result: 'INVALID',
+    warningMessage: 'QR code cannot be verified.',
+    supportAction: 'Contact IVS support with the QR code photo and purchase evidence.'
   };
 }
