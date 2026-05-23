@@ -140,3 +140,48 @@ Allowed request response:
   "status": "PENDING_ADMIN_APPROVAL"
 }
 ```
+
+## Phase 3 QR Printing Admin API
+
+List endpoints use pagination with `page`, `limit`, `total`, and `items`. Implementations should use a safe default limit and a max-limit guard.
+
+Print templates:
+
+- `POST /v1/admin/print-templates`
+- `GET /v1/admin/print-templates`
+- `GET /v1/admin/print-templates/:id`
+- `PATCH /v1/admin/print-templates/:id`
+- `POST /v1/admin/print-templates/:id/archive`
+
+Printer devices:
+
+- `POST /v1/admin/printer-devices`
+- `GET /v1/admin/printer-devices`
+- `GET /v1/admin/printer-devices/:id`
+- `PATCH /v1/admin/printer-devices/:id`
+- `POST /v1/admin/printer-devices/:id/revoke`
+
+Print jobs:
+
+- `POST /v1/admin/print-jobs`
+- `GET /v1/admin/print-jobs`
+- `GET /v1/admin/print-jobs/:id`
+- `POST /v1/admin/print-jobs/:id/submit`
+- `POST /v1/admin/print-jobs/:id/approve`
+- `POST /v1/admin/print-jobs/:id/export`
+- `POST /v1/admin/print-jobs/:id/mark-printing`
+- `POST /v1/admin/print-jobs/:id/mark-printed`
+- `POST /v1/admin/print-jobs/:id/activate`
+- `POST /v1/admin/print-jobs/:id/fail`
+- `POST /v1/admin/print-jobs/:id/cancel`
+- `POST /v1/admin/print-jobs/:id/void`
+
+Admin compliance:
+
+- `GET /v1/admin/compliance/qr-batches/:id/trace`
+- `GET /v1/admin/compliance/print-jobs/:id/audit`
+- `GET /v1/admin/compliance/qr-codes/:publicCode/trace`
+- `GET /v1/admin/compliance/sellers/:sellerId/qr-summary`
+- `GET /v1/admin/compliance/products/:productId/qr-summary`
+
+Printing and compliance responses must not expose `qrToken`, `signature`, `hmacKid`, or `productHash`.

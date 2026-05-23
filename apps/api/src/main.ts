@@ -4,8 +4,24 @@ import { AppModule } from './app.module';
 
 async function bootstrap(): Promise<void> {
   const app = await NestFactory.create(AppModule);
+  const frontendOrigins = parseFrontendOrigins(process.env.FRONTEND_ORIGINS);
+
+  if (frontendOrigins.length > 0) {
+    app.enableCors({
+      origin: frontendOrigins,
+      credentials: true
+    });
+  }
+
   const port = Number(process.env.PORT ?? 3000);
   await app.listen(port);
+}
+
+function parseFrontendOrigins(value: string | undefined): string[] {
+  return (value ?? '')
+    .split(',')
+    .map((origin) => origin.trim())
+    .filter((origin) => origin.length > 0);
 }
 
 void bootstrap();

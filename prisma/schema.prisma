@@ -83,6 +83,36 @@ enum PrintBatchStatus {
   VOIDED
 }
 
+enum PrintJobStatus {
+  DRAFT
+  SUBMITTED
+  APPROVED
+  EXPORTING
+  EXPORTED
+  PRINTING
+  PRINTED
+  ACTIVATION_PENDING
+  ACTIVATED
+  FAILED
+  CANCELLED
+  VOIDED
+}
+
+enum PrinterDeviceStatus {
+  ACTIVE
+  INACTIVE
+  MAINTENANCE
+  REVOKED
+}
+
+enum PrintExportFormat {
+  CSV
+  JSON
+  PDF_MANIFEST
+  PNG_ZIP
+  SVG_ZIP
+}
+
 enum OrderStatus {
   DRAFT
   PENDING_PAYMENT
@@ -498,21 +528,111 @@ model QrStatusLog {
   @@map("qr_status_logs")
 }
 
-model QrPrintJob {
-  id          String           @id @default(uuid())
-  qrBatchId   String           @map("qr_batch_id")
-  status      PrintBatchStatus @default(CREATED)
-  printerRef  String?          @map("printer_ref")
-  requestedBy String?          @map("requested_by")
-  startedAt   DateTime?        @map("started_at")
-  completedAt DateTime?        @map("completed_at")
-  metadata    Json?
-  createdAt   DateTime         @default(now()) @map("created_at")
-  updatedAt   DateTime         @updatedAt @map("updated_at")
+model PrintTemplate {
+  id          String            @id @default(uuid())
+  code        String            @unique
+  name        String
+  description String?
+  widthMm     Decimal           @map("width_mm") @db.Decimal(8, 2)
+  heightMm    Decimal           @map("height_mm") @db.Decimal(8, 2)
+  dpi         Int
+  format      PrintExportFormat @default(PDF_MANIFEST)
+  layoutJson  Json              @map("layout_json")
+  status      String            @default("ACTIVE")
+  createdAt   DateTime          @default(now()) @map("created_at")
+  updatedAt   DateTime          @updatedAt @map("updated_at")
+
+  @@index([status])
+  @@map("print_templates")
+}
+
+model PrinterDevice {
+  id           String              @id @default(uuid())
+  code         String              @unique
+  name         String
+  provider     String?
+  model        String?
+  status       PrinterDeviceStatus @default(ACTIVE)
+  location     String?
+  metadataJson Json?               @map("metadata_json")
+  createdAt    DateTime            @default(now()) @map("created_at")
+  updatedAt    DateTime            @updatedAt @map("updated_at")
+
+  @@index([status])
+  @@map("printer_devices")
+}
+
+model PrintJob {
+  id              String         @id @default(uuid())
+  jobCode         String         @unique @map("job_code")
+  qrBatchId       String         @map("qr_batch_id")
+  productId       String         @map("product_id")
+  sellerId        String         @map("seller_id")
+  templateId      String         @map("template_id")
+  printerDeviceId String?        @map("printer_device_id")
+  status          PrintJobStatus @default(DRAFT)
+  quantity        Int
+  requestedBy     String         @map("requested_by")
+  approvedBy      String?        @map("approved_by")
+  approvedAt      DateTime?      @map("approved_at")
+  exportedAt      DateTime?      @map("exported_at")
+  printedAt       DateTime?      @map("printed_at")
+  activatedAt     DateTime?      @map("activated_at")
+  cancelledAt     DateTime?      @map("cancelled_at")
+  failureReason   String?        @map("failure_reason")
+  metadataJson    Json?          @map("metadata")
+  printerRef      String?        @map("printer_ref") @ignore
+  startedAt       DateTime?      @map("started_at") @ignore
+  completedAt     DateTime?      @map("completed_at") @ignore
+  createdAt       DateTime       @default(now()) @map("created_at")
+  updatedAt       DateTime       @updatedAt @map("updated_at")
 
   @@index([qrBatchId])
+  @@index([productId])
+  @@index([sellerId])
+  @@index([templateId])
+  @@index([printerDeviceId])
   @@index([status])
   @@map("qr_print_jobs")
+}
+
+model PrintJobItem {
+  id           String    @id @default(uuid())
+  printJobId   String    @map("print_job_id")
+  qrCodeId     String    @map("qr_code_id")
+  publicCode   String    @map("public_code")
+  serialNo     String    @map("serial_no")
+  status       String    @default("PENDING")
+  printedAt    DateTime? @map("printed_at")
+  metadataJson Json?     @map("metadata_json")
+  createdAt    DateTime  @default(now()) @map("created_at")
+  updatedAt    DateTime  @updatedAt @map("updated_at")
+
+  @@unique([printJobId, qrCodeId])
+  @@index([printJobId])
+  @@index([qrCodeId])
+  @@index([publicCode])
+  @@index([status])
+  @@map("print_job_items")
+}
+
+model PrintExportFile {
+  id           String            @id @default(uuid())
+  printJobId   String            @map("print_job_id")
+  format       PrintExportFormat
+  storageKey   String            @map("storage_key")
+  checksum     String
+  fileSize     Int               @map("file_size")
+  generatedAt  DateTime          @map("generated_at")
+  generatedBy  String            @map("generated_by")
+  metadataJson Json?             @map("metadata_json")
+  createdAt    DateTime          @default(now()) @map("created_at")
+  updatedAt    DateTime          @updatedAt @map("updated_at")
+
+  @@index([printJobId])
+  @@index([format])
+  @@index([generatedAt])
+  @@map("print_export_files")
 }
 
 model ScanLog {
