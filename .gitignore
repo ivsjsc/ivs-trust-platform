@@ -1,6 +1,9 @@
 node_modules/
+node_modules
 dist/
+dist
 coverage/
+coverage
 .turbo/
 .cache/
 
@@ -15,8 +18,11 @@ yarn-error.log*
 
 # Service account and private key material must never be committed.
 *-firebase-adminsdk-*.json
+*firebase-adminsdk*.json
 serviceAccount*.json
+*serviceAccount*.json
 firebase-service-account*.json
+*.service-account.json
 *.pem
 *.key
 

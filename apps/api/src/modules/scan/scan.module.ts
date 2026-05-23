@@ -1,11 +1,13 @@
 import { Module } from '@nestjs/common';
 import { PrismaService } from '../../infrastructure/prisma/prisma.service';
+import { ScanFrequencyAnomalyService } from './scan-frequency-anomaly.service';
 import { InMemoryScanLogRepository, PrismaScanLogRepository, SCAN_LOG_REPOSITORY } from './scan.repository';
 import { ScanService } from './scan.service';
 
 @Module({
   providers: [
     ScanService,
+    ScanFrequencyAnomalyService,
     {
       provide: SCAN_LOG_REPOSITORY,
       useFactory: (prisma: PrismaService) =>
@@ -15,6 +17,6 @@ import { ScanService } from './scan.service';
       inject: [PrismaService]
     }
   ],
-  exports: [ScanService, SCAN_LOG_REPOSITORY]
+  exports: [ScanService, ScanFrequencyAnomalyService, SCAN_LOG_REPOSITORY]
 })
 export class ScanModule {}

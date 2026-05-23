@@ -1,4 +1,4 @@
-import { QrStatus } from '@ivs/shared-types';
+import { PrintBatchStatus, QrStatus } from '@ivs/shared-types';
 import type { ProductSummary, SellerSummary } from '@ivs/shared-types';
 
 export interface QrBatchRecord {
@@ -7,7 +7,7 @@ export interface QrBatchRecord {
   productId: string;
   skuId?: string;
   quantity: number;
-  status: string;
+  status: PrintBatchStatus;
   createdAt: Date;
 }
 
@@ -56,8 +56,11 @@ export interface SaveQrCodeInput extends Omit<QrCodeRecord, 'id'> {
 
 export interface QrRepository {
   createBatch(input: CreateQrBatchInput): Promise<QrBatchRecord>;
+  findBatchById(batchId: string): Promise<QrBatchRecord | undefined>;
+  updateBatchStatus(input: { batchId: string; status: PrintBatchStatus }): Promise<QrBatchRecord>;
   saveCode(input: SaveQrCodeInput): Promise<QrCodeRecord>;
   findByPublicCode(publicCode: string): Promise<QrCodeRecord | undefined>;
+  findCodesByBatchId(batchId: string): Promise<QrCodeRecord[]>;
   updateStatus(input: {
     qrCodeId: string;
     status: QrStatus;
@@ -80,11 +83,30 @@ export class InMemoryQrRepository implements QrRepository {
       productId: input.productId,
       skuId: input.skuId,
       quantity: input.quantity,
-      status: 'CREATED',
+      status: PrintBatchStatus.CREATED,
       createdAt: new Date()
     };
     this.batches.set(batch.id, batch);
     return batch;
+  }
+
+  async findBatchById(batchId: string): Promise<QrBatchRecord | undefined> {
+    return this.batches.get(batchId);
+  }
+
+  async updateBatchStatus(input: { batchId: string; status: PrintBatchStatus }): Promise<QrBatchRecord> {
+    const existing = this.batches.get(input.batchId);
+
+    if (!existing) {
+      throw new Error(`QR batch not found: ${input.batchId}`);
+    }
+
+    const updated: QrBatchRecord = {
+      ...existing,
+      status: input.status
+    };
+    this.batches.set(updated.id, updated);
+    return updated;
   }
 
   async saveCode(input: SaveQrCodeInput): Promise<QrCodeRecord> {
@@ -98,6 +120,10 @@ export class InMemoryQrRepository implements QrRepository {
   async findByPublicCode(publicCode: string): Promise<QrCodeRecord | undefined> {
     const id = this.publicCodeIndex.get(publicCode);
     return id ? this.codes.get(id) : undefined;
+  }
+
+  async findCodesByBatchId(batchId: string): Promise<QrCodeRecord[]> {
+    return Array.from(this.codes.values()).filter((code) => code.batchId === batchId);
   }
 
   async updateStatus(input: { qrCodeId: string; status: QrStatus; activatedAt?: Date }): Promise<QrCodeRecord> {

@@ -114,23 +114,41 @@ export function verifyQrSignature(token: string, keyProvider: HmacKeyProvider): 
   try {
     assertSupportedAlgorithm(keyProvider);
     const decoded = decodeQrToken(token);
-    const secret = keyProvider.getSecret(decoded.payload.kid);
+    return verifyQrPayloadSignature(decoded.payload, decoded.signature, keyProvider);
+  } catch (error) {
+    return { valid: false, reason: error instanceof Error ? error.message : 'Invalid QR token' };
+  }
+}
+
+export function verifyQrPayloadSignature(
+  payload: QrPayloadV1,
+  signature: string,
+  keyProvider: HmacKeyProvider
+): QrSignatureVerification {
+  try {
+    assertSupportedAlgorithm(keyProvider);
+
+    if (payload.version !== QR_PAYLOAD_VERSION) {
+      return { valid: false, reason: 'Unsupported QR payload version' };
+    }
+
+    const secret = keyProvider.getSecret(payload.kid);
 
     if (!secret) {
       return { valid: false, reason: 'Unknown HMAC key id' };
     }
 
-    const expected = computeSignature(decoded.payload, secret);
-    const provided = Buffer.from(decoded.signature, 'base64url');
+    const expected = computeSignature(payload, secret);
+    const provided = Buffer.from(signature, 'base64url');
     const expectedBuffer = Buffer.from(expected, 'base64url');
 
     if (provided.length !== expectedBuffer.length || !timingSafeEqual(provided, expectedBuffer)) {
       return { valid: false, reason: 'Invalid QR signature' };
     }
 
-    return { valid: true, payload: decoded.payload };
+    return { valid: true, payload };
   } catch (error) {
-    return { valid: false, reason: error instanceof Error ? error.message : 'Invalid QR token' };
+    return { valid: false, reason: error instanceof Error ? error.message : 'Invalid QR signature' };
   }
 }
 

@@ -1,5 +1,5 @@
 import { createHash } from 'crypto';
-import { QrStatus } from '@ivs/shared-types';
+import { PrintBatchStatus, QrStatus } from '@ivs/shared-types';
 import type {
   CreateQrBatchInput,
   QrBatchRecord,
@@ -29,7 +29,42 @@ export class PrismaQrRepository implements QrRepository {
       productId: batch.productId,
       skuId: batch.skuId ?? undefined,
       quantity: batch.quantity,
-      status: batch.status,
+      status: batch.status as PrintBatchStatus,
+      createdAt: batch.createdAt
+    };
+  }
+
+  async findBatchById(batchId: string): Promise<QrBatchRecord | undefined> {
+    const batch = await this.prisma.qrBatch.findUnique({ where: { id: batchId } });
+
+    if (!batch) {
+      return undefined;
+    }
+
+    return {
+      id: batch.id,
+      sellerId: batch.sellerId,
+      productId: batch.productId,
+      skuId: batch.skuId ?? undefined,
+      quantity: batch.quantity,
+      status: batch.status as PrintBatchStatus,
+      createdAt: batch.createdAt
+    };
+  }
+
+  async updateBatchStatus(input: { batchId: string; status: PrintBatchStatus }): Promise<QrBatchRecord> {
+    const batch = await this.prisma.qrBatch.update({
+      where: { id: input.batchId },
+      data: { status: input.status as any }
+    });
+
+    return {
+      id: batch.id,
+      sellerId: batch.sellerId,
+      productId: batch.productId,
+      skuId: batch.skuId ?? undefined,
+      quantity: batch.quantity,
+      status: batch.status as PrintBatchStatus,
       createdAt: batch.createdAt
     };
   }
@@ -67,6 +102,11 @@ export class PrismaQrRepository implements QrRepository {
   async findByPublicCode(publicCode: string): Promise<QrCodeRecord | undefined> {
     const row = await this.prisma.qrCode.findUnique({ where: { publicCode } });
     return row ? this.toQrCodeRecord(row, '') : undefined;
+  }
+
+  async findCodesByBatchId(batchId: string): Promise<QrCodeRecord[]> {
+    const rows = await this.prisma.qrCode.findMany({ where: { batchId } });
+    return rows.map((row) => this.toQrCodeRecord(row, ''));
   }
 
   async updateStatus(input: { qrCodeId: string; status: QrStatus; activatedAt?: Date }): Promise<QrCodeRecord> {

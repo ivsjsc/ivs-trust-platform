@@ -7,9 +7,9 @@
 - Support HMAC key rotation with `kid`.
 - Avoid storing HMAC secrets in the database.
 
-## QR Token Format
+## QR Payload Format
 
-QR tokens use:
+QR payloads are versioned and signed server-side. The current token representation used internally is:
 
 `ivs1.<base64url canonical payload>.<base64url hmac signature>`
 
@@ -20,6 +20,8 @@ Payload version `1` contains:
 - `publicCode`
 - `productHash`
 - `issuedAt`
+
+The public verify API accepts `publicCode`. The server loads the QR record, reconstructs the versioned payload from server-side fields, and verifies the stored signature. The public QR does not need to expose the signature or product hash.
 
 The payload does not contain raw product internals, seller secrets, user data, or private operational metadata.
 
@@ -49,12 +51,26 @@ Changing any included field changes the hash.
 
 Public verification does not trust client data. It:
 
-1. Decodes token format.
-2. Verifies HMAC signature with the `kid` from payload.
-3. Looks up server-side QR state by `publicCode`.
-4. Compares payload `productHash` to the stored server-side hash.
-5. Applies lifecycle rules and returns only safe public response fields.
-6. Writes a scan log for every request.
+1. Applies rate limiting.
+2. Looks up server-side QR state by `publicCode`.
+3. Reconstructs the versioned QR payload from server-side fields.
+4. Verifies HMAC signature with the stored `kid`.
+5. Compares signed `productHash` to the stored server-side hash.
+6. Applies lifecycle rules and returns only safe public response fields.
+7. Writes a scan log for every request.
+8. Runs the scan-frequency anti-clone rule.
+
+## Anti-Clone Foundation
+
+The first rule is scan-frequency based:
+
+- Count scans for the same `publicCode` within `SCAN_FREQUENCY_WINDOW_SECONDS`.
+- If the count exceeds `SCAN_FREQUENCY_MAX_SCANS`, mark the QR as `SUSPECT`.
+- Do not automatically `VOID`.
+- Append a `scan_risk_event`.
+- Append an audit log for the QR status change.
+
+Scan logs store hashed IP and hashed device fingerprint. Raw IP is optional and is not stored by the current request path.
 
 ## Public Response Safety
 

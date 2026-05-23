@@ -37,4 +37,32 @@ describe('QR HMAC signing', () => {
       valid: false
     });
   });
+
+  it('supports key rotation by signing with active kid and verifying older kids', () => {
+    const oldKeyProvider = new StaticHmacKeyProvider({ v1: 'old-secret' }, 'v1');
+    const rotatedKeyProvider = new StaticHmacKeyProvider({ v1: 'old-secret', v2: 'new-secret' }, 'v2');
+    const oldSigned = signQrPayload(
+      {
+        version: '1',
+        publicCode: 'qr_public_old',
+        productHash: 'hash_old',
+        issuedAt: '2026-01-01T00:00:00.000Z'
+      },
+      oldKeyProvider
+    );
+    const newSigned = signQrPayload(
+      {
+        version: '1',
+        publicCode: 'qr_public_new',
+        productHash: 'hash_new',
+        issuedAt: '2026-01-01T00:00:00.000Z'
+      },
+      rotatedKeyProvider
+    );
+
+    expect(oldSigned.payload.kid).toBe('v1');
+    expect(newSigned.payload.kid).toBe('v2');
+    expect(verifyQrSignature(oldSigned.token, rotatedKeyProvider).valid).toBe(true);
+    expect(verifyQrSignature(newSigned.token, rotatedKeyProvider).valid).toBe(true);
+  });
 });

@@ -9,8 +9,14 @@ export class VerifyRateLimitGuard implements CanActivate {
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
     const request = context.switchToHttp().getRequest<Request>();
-    const windowSeconds = Number(process.env.RATE_LIMIT_VERIFY_WINDOW_SECONDS ?? 60);
-    const limit = Number(process.env.RATE_LIMIT_VERIFY_MAX_REQUESTS ?? 60);
+    const windowSeconds = readPositiveNumber(
+      process.env.RATE_LIMIT_WINDOW_SECONDS ?? process.env.RATE_LIMIT_VERIFY_WINDOW_SECONDS,
+      60
+    );
+    const limit = readPositiveNumber(
+      process.env.RATE_LIMIT_MAX_REQUESTS ?? process.env.RATE_LIMIT_VERIFY_MAX_REQUESTS,
+      60
+    );
     const ip = getClientIp(request);
     const allowed = await this.rateLimitService.consume(`rate-limit:verify:${ip}`, limit, windowSeconds);
 
@@ -20,4 +26,9 @@ export class VerifyRateLimitGuard implements CanActivate {
 
     return true;
   }
+}
+
+function readPositiveNumber(value: string | undefined, fallback: number): number {
+  const parsed = Number(value);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
 }

@@ -4,6 +4,7 @@ export interface SanitizedRequestContext {
   ipAddress: string;
   userAgent?: string;
   userId?: string;
+  deviceFingerprintSource: string;
   gps?: {
     latitude: number;
     longitude: number;
@@ -11,10 +12,15 @@ export interface SanitizedRequestContext {
 }
 
 export function sanitizeRequestContext(request: Request): SanitizedRequestContext {
+  const ipAddress = getClientIp(request);
+  const userAgent = sanitizeHeader(request.headers['user-agent']);
+  const explicitDeviceFingerprint = sanitizeHeader(request.headers['x-device-fingerprint']);
+
   return {
-    ipAddress: getClientIp(request),
-    userAgent: sanitizeHeader(request.headers['user-agent']),
+    ipAddress,
+    userAgent,
     userId: getAuthenticatedUserId(request),
+    deviceFingerprintSource: explicitDeviceFingerprint ?? `${ipAddress}:${userAgent ?? 'unknown-user-agent'}`,
     gps: getConsentedGps(request)
   };
 }

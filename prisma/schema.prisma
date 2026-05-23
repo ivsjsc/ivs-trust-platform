@@ -351,7 +351,7 @@ model QrCode {
   productId        String   @map("product_id")
   skuId            String   @map("sku_id")
   productBatchId   String   @map("product_batch_id")
-  serialNo         String   @map("serial_no")
+  serialNo         String   @unique @map("serial_no")
   sellerId         String   @map("seller_id")
   activatedAt      DateTime? @map("activated_at")
   expiresAt        DateTime? @map("expires_at")
@@ -403,7 +403,10 @@ model ScanLog {
   qrCodeId        String?  @map("qr_code_id")
   publicCode      String?  @map("public_code")
   result          String
-  ipAddress       String   @map("ip_address")
+  qrStatus        QrStatus? @map("qr_status")
+  ipAddress       String?  @map("ip_address")
+  ipHash          String   @map("ip_hash")
+  deviceFingerprintHash String? @map("device_fingerprint_hash")
   userAgent       String?  @map("user_agent")
   userId          String?  @map("user_id")
   gpsConsent      Boolean  @default(false) @map("gps_consent")
@@ -411,11 +414,13 @@ model ScanLog {
   longitude       Decimal? @db.Decimal(9, 6)
   riskScore       Int?     @map("risk_score")
   metadata        Json?
-  scannedAt       DateTime @default(now()) @map("scanned_at")
+  createdAt       DateTime @default(now()) @map("created_at")
 
   @@index([qrCodeId])
   @@index([publicCode])
-  @@index([scannedAt])
+  @@index([createdAt])
+  @@index([ipHash])
+  @@index([deviceFingerprintHash])
   @@map("scan_logs")
 }
 

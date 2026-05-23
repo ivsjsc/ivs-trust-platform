@@ -39,6 +39,12 @@ The initial Prisma schema is in `prisma/schema.prisma` and targets PostgreSQL.
 
 `qr_codes` stores HMAC metadata such as `payload_version`, `hmac_kid`, and `signature`, but never stores HMAC secrets.
 
+`public_code` and `serial_no` are unique. QR status values match the QR Core lifecycle:
+
+`CREATED -> PENDING_PRINT -> PRINTED -> ACTIVATED -> GENUINE`
+
+Risk and terminal states include `SUSPECT`, `INVALID`, `VOIDED`, `EXPIRED`, `LOCKED`, and `RECALLED`.
+
 ## Scanning And Risk
 
 - `scan_logs`
@@ -49,7 +55,9 @@ The initial Prisma schema is in `prisma/schema.prisma` and targets PostgreSQL.
 - `fraud_rules`
 - `fraud_cases`
 
-Scan logs store only fields needed for verification auditability: timestamp, IP, user agent, optional authenticated user id, and optional consented GPS.
+Scan logs store only fields needed for verification auditability: timestamp, indexed IP hash, hashed device fingerprint, user agent, scan result, QR status at scan time, optional authenticated user id, and optional consented GPS. The current API path does not store raw IP.
+
+`scan_risk_events` stores anti-clone rule hits such as `SCAN_FREQUENCY_ANOMALY`.
 
 ## Commerce
 

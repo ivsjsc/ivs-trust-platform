@@ -20,6 +20,25 @@ describe('QR status lifecycle', () => {
     );
   });
 
+  it('rejects invalid service-level transitions before writing logs', async () => {
+    const repository = new InMemoryQrRepository();
+    const auditLogger = new InMemoryAuditLogger();
+    const service = new QrCoreService(repository, new StaticHmacKeyProvider({ v1: 'secret' }, 'v1'), auditLogger);
+    const qrCode = await service.createQrCode({
+      productId: 'product_invalid_transition',
+      skuId: 'sku_invalid_transition',
+      batchId: 'batch_invalid_transition',
+      serialNo: 'serial_invalid_transition',
+      sellerId: 'seller_invalid_transition',
+      createdTimestamp: '2026-01-01T00:00:00.000Z'
+    });
+
+    await expect(service.activateQrCode(qrCode.publicCode, 'admin_1')).rejects.toThrow(
+      'Invalid QR status transition: CREATED -> ACTIVATED'
+    );
+    expect(repository.allStatusLogs().filter((log) => log.qrCodeId === qrCode.id)).toHaveLength(1);
+  });
+
   it('writes audit and status logs for status changes', async () => {
     const repository = new InMemoryQrRepository();
     const auditLogger = new InMemoryAuditLogger();
@@ -44,5 +63,34 @@ describe('QR status lifecycle', () => {
 
     expect(repository.allStatusLogs().some((log) => log.toStatus === QrStatus.ACTIVATED)).toBe(true);
     expect(auditLogger.all().some((entry) => entry.action === 'QR_STATUS_CHANGED')).toBe(true);
+  });
+
+  it('applies batch lifecycle operations to every QR code and writes audit logs', async () => {
+    const repository = new InMemoryQrRepository();
+    const auditLogger = new InMemoryAuditLogger();
+    const service = new QrCoreService(repository, new StaticHmacKeyProvider({ v1: 'secret' }, 'v1'), auditLogger);
+    const batch = await service.createQrBatch({
+      productId: 'product_batch',
+      skuId: 'sku_batch',
+      sellerId: 'seller_batch',
+      quantity: 2
+    });
+    await service.generateQrCodesForBatch({
+      batchRecordId: batch.id,
+      productId: 'product_batch',
+      skuId: 'sku_batch',
+      batchId: 'batch_batch',
+      sellerId: 'seller_batch',
+      serialNos: ['serial_batch_1', 'serial_batch_2'],
+      createdTimestamp: new Date('2026-01-01T00:00:00.000Z')
+    });
+
+    await service.markBatchPendingPrint(batch.id, 'admin_1');
+    await service.markBatchPrinted(batch.id, 'admin_1');
+    await service.activateBatch(batch.id, 'admin_1');
+
+    const codes = await repository.findCodesByBatchId(batch.id);
+    expect(codes.map((code) => code.status)).toEqual([QrStatus.ACTIVATED, QrStatus.ACTIVATED]);
+    expect(auditLogger.all().some((entry) => entry.action === 'QR_BATCH_STATUS_CHANGED')).toBe(true);
   });
 });

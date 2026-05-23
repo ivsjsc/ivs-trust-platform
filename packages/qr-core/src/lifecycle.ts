@@ -1,9 +1,9 @@
 import { QrStatus } from '@ivs/shared-types';
 
 export const QR_STATUS_TRANSITIONS: Record<QrStatus, readonly QrStatus[]> = {
-  [QrStatus.CREATED]: [QrStatus.PENDING_PRINT, QrStatus.VOIDED, QrStatus.LOCKED],
-  [QrStatus.PENDING_PRINT]: [QrStatus.PRINTED, QrStatus.VOIDED, QrStatus.LOCKED],
-  [QrStatus.PRINTED]: [QrStatus.ACTIVATED, QrStatus.VOIDED, QrStatus.LOCKED, QrStatus.RECALLED],
+  [QrStatus.CREATED]: [QrStatus.PENDING_PRINT, QrStatus.VOIDED, QrStatus.EXPIRED, QrStatus.LOCKED],
+  [QrStatus.PENDING_PRINT]: [QrStatus.PRINTED, QrStatus.VOIDED, QrStatus.EXPIRED, QrStatus.LOCKED],
+  [QrStatus.PRINTED]: [QrStatus.ACTIVATED, QrStatus.VOIDED, QrStatus.EXPIRED, QrStatus.LOCKED, QrStatus.RECALLED],
   [QrStatus.ACTIVATED]: [
     QrStatus.GENUINE,
     QrStatus.SUSPECT,

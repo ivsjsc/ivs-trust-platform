@@ -1,12 +1,18 @@
+import { createHash } from 'crypto';
 import type { PublicVerifyResult } from '@ivs/shared-types';
+import { QrStatus } from '@ivs/shared-types';
 import { PrismaService } from '../../infrastructure/prisma/prisma.service';
 
 export const SCAN_LOG_REPOSITORY = Symbol('SCAN_LOG_REPOSITORY');
 
 export interface ScanLogInput {
+  qrCodeId?: string;
   publicCode?: string;
   result: PublicVerifyResult;
-  ipAddress: string;
+  qrStatus?: QrStatus;
+  ipAddress?: string;
+  ipHash?: string;
+  deviceFingerprintHash?: string;
   userAgent?: string;
   userId?: string;
   gps?: {
@@ -18,28 +24,66 @@ export interface ScanLogInput {
 
 export interface ScanLogRecord extends ScanLogInput {
   id: string;
+  ipHash: string;
   scannedAt: Date;
+}
+
+export interface ScanRiskEventInput {
+  scanLogId: string;
+  ruleCode: string;
+  severity: string;
+  message: string;
+  metadata?: Record<string, unknown>;
+}
+
+export interface ScanRiskEventRecord extends ScanRiskEventInput {
+  id: string;
+  createdAt: Date;
 }
 
 export interface ScanLogRepository {
   append(input: ScanLogInput): Promise<ScanLogRecord>;
+  countRecentByPublicCode(input: { publicCode: string; since: Date }): Promise<number>;
+  appendRiskEvent(input: ScanRiskEventInput): Promise<ScanRiskEventRecord>;
 }
 
 export class InMemoryScanLogRepository implements ScanLogRepository {
   private readonly entries: ScanLogRecord[] = [];
+  private readonly riskEvents: ScanRiskEventRecord[] = [];
 
   async append(input: ScanLogInput): Promise<ScanLogRecord> {
     const record: ScanLogRecord = {
       ...input,
       id: `scan_${this.entries.length + 1}`,
+      ipHash: input.ipHash ?? hashForIndex(input.ipAddress ?? 'unknown'),
       scannedAt: input.scannedAt ?? new Date()
     };
     this.entries.push(Object.freeze(record));
     return record;
   }
 
+  async countRecentByPublicCode(input: { publicCode: string; since: Date }): Promise<number> {
+    return this.entries.filter(
+      (entry) => entry.publicCode === input.publicCode && entry.scannedAt.getTime() >= input.since.getTime()
+    ).length;
+  }
+
+  async appendRiskEvent(input: ScanRiskEventInput): Promise<ScanRiskEventRecord> {
+    const record = {
+      ...input,
+      id: `risk_${this.riskEvents.length + 1}`,
+      createdAt: new Date()
+    };
+    this.riskEvents.push(Object.freeze(record));
+    return record;
+  }
+
   all(): readonly ScanLogRecord[] {
     return this.entries;
+  }
+
+  allRiskEvents(): readonly ScanRiskEventRecord[] {
+    return this.riskEvents;
   }
 }
 
@@ -48,25 +92,34 @@ export class PrismaScanLogRepository implements ScanLogRepository {
 
   async append(input: ScanLogInput): Promise<ScanLogRecord> {
     const scannedAt = input.scannedAt ?? new Date();
+    const ipHash = input.ipHash ?? hashForIndex(input.ipAddress ?? 'unknown');
     const row = await this.prisma.scanLog.create({
       data: {
+        qrCodeId: input.qrCodeId,
         publicCode: input.publicCode,
         result: input.result,
+        qrStatus: input.qrStatus as any,
         ipAddress: input.ipAddress,
+        ipHash,
+        deviceFingerprintHash: input.deviceFingerprintHash,
         userAgent: input.userAgent,
         userId: input.userId,
         gpsConsent: Boolean(input.gps),
         latitude: input.gps?.latitude,
         longitude: input.gps?.longitude,
-        scannedAt
+        createdAt: scannedAt
       }
     });
 
     return {
       id: row.id,
+      qrCodeId: row.qrCodeId ?? undefined,
       publicCode: row.publicCode ?? undefined,
       result: row.result as PublicVerifyResult,
-      ipAddress: row.ipAddress,
+      qrStatus: row.qrStatus as QrStatus | undefined,
+      ipAddress: row.ipAddress ?? undefined,
+      ipHash: row.ipHash,
+      deviceFingerprintHash: row.deviceFingerprintHash ?? undefined,
       userAgent: row.userAgent ?? undefined,
       userId: row.userId ?? undefined,
       gps:
@@ -76,7 +129,44 @@ export class PrismaScanLogRepository implements ScanLogRepository {
               longitude: Number(row.longitude)
             }
           : undefined,
-      scannedAt: row.scannedAt
+      scannedAt: row.createdAt
     };
   }
+
+  async countRecentByPublicCode(input: { publicCode: string; since: Date }): Promise<number> {
+    return this.prisma.scanLog.count({
+      where: {
+        publicCode: input.publicCode,
+        createdAt: {
+          gte: input.since
+        }
+      }
+    });
+  }
+
+  async appendRiskEvent(input: ScanRiskEventInput): Promise<ScanRiskEventRecord> {
+    const row = await this.prisma.scanRiskEvent.create({
+      data: {
+        scanLogId: input.scanLogId,
+        ruleCode: input.ruleCode,
+        severity: input.severity,
+        message: input.message,
+        metadata: input.metadata as any
+      }
+    });
+
+    return {
+      id: row.id,
+      scanLogId: row.scanLogId,
+      ruleCode: row.ruleCode,
+      severity: row.severity,
+      message: row.message,
+      metadata: row.metadata as Record<string, unknown> | undefined,
+      createdAt: row.createdAt
+    };
+  }
+}
+
+function hashForIndex(value: string): string {
+  return createHash('sha256').update(value, 'utf8').digest('hex');
 }
