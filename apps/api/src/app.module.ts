@@ -3,6 +3,7 @@ import { ConfigModule } from '@nestjs/config';
 import { AdminModule } from './modules/admin/admin.module';
 import { AuditLogModule } from './modules/audit-log/audit-log.module';
 import { AuthModule } from './modules/auth/auth.module';
+import { ComplianceModule } from './modules/compliance/compliance.module';
 import { EscrowModule } from './modules/escrow/escrow.module';
 import { FraudModule } from './modules/fraud/fraud.module';
 import { ModerationModule } from './modules/moderation/moderation.module';
@@ -27,6 +28,7 @@ import { PrismaModule } from './infrastructure/prisma/prisma.module';
     ModerationModule,
     QrCoreModule,
     QrPrintingModule,
+    ComplianceModule,
     ScanModule,
     FraudModule,
     AuditLogModule,

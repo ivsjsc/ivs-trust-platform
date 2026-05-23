@@ -86,3 +86,15 @@ Public API returns only:
 - `supportAction`
 
 It must not return signatures, HMAC key ids, product hash, internal database IDs, raw audit data, KYC data, internal status flags, or database records. Product and seller summaries contain only public display fields such as product name, brand, SKU code, batch code, public reference, seller display name, and verified status.
+
+## Print Export Safety
+
+Admin print exports are generated from server-side QR records and must include only fields needed for printing and reconciliation. Export and compliance responses must not expose:
+
+- `qrToken`
+- `signature`
+- `hmacKid`
+- `productHash`
+- HMAC secrets
+
+Phase 3 foundation uses a mock export generator that returns storage metadata, checksum, and file size only. Real PDF, PNG, SVG, CSV, and JSON generation must preserve the same secret-exclusion rule.

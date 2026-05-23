@@ -55,6 +55,18 @@ Internal QR batch operations are exposed only through guarded admin endpoints un
 
 The current `AdminGuard` is a placeholder for RBAC. It requires an admin role header in development and must be replaced with the production auth/RBAC guard before public deployment.
 
+## Phase 3 QR Printing Boundary
+
+QR printing is modeled as an admin-only workflow built around print templates, printer devices, print jobs, print job items, and print export files. The existing `qr_print_jobs` table is reused for the official `PrintJob` model to avoid duplicate print-job concepts.
+
+The print job lifecycle is:
+
+`DRAFT -> SUBMITTED -> APPROVED -> EXPORTING -> EXPORTED -> PRINTING -> PRINTED -> ACTIVATION_PENDING -> ACTIVATED`
+
+Printing endpoints must only return sanitized responses and must not expose QR token material, HMAC metadata, product hashes, or HMAC secrets. Phase 3 foundation uses a mock export generator and does not integrate real printers or file renderers.
+
+Admin compliance APIs are planned under `/v1/admin/compliance`. They reuse existing audit and QR status logs instead of creating a duplicate compliance event store.
+
 ## Phase 2 Trust Gate
 
 QR issuance now goes through a request-and-approval gate:

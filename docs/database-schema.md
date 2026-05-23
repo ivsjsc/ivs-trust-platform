@@ -75,6 +75,10 @@ Reject and need-more-info paths end or pause the workflow before QR issuance.
 - `qr_codes`
 - `qr_status_logs`
 - `qr_print_jobs`
+- `print_templates`
+- `printer_devices`
+- `print_job_items`
+- `print_export_files`
 
 `qr_codes` stores HMAC metadata such as `payload_version`, `hmac_kid`, and `signature`, but never stores HMAC secrets.
 
@@ -85,6 +89,12 @@ Reject and need-more-info paths end or pause the workflow before QR issuance.
 Risk and terminal states include `SUSPECT`, `INVALID`, `VOIDED`, `EXPIRED`, `LOCKED`, and `RECALLED`.
 
 `qr_batch_requests` stores seller QR issuance requests. Admin approval creates the QR batch and generated QR codes through QR Core. Sellers cannot generate QR directly.
+
+Phase 3 promotes `qr_print_jobs` to the official `PrintJob` domain while preserving the existing table through Prisma mapping. Print job lifecycle states are:
+
+`DRAFT -> SUBMITTED -> APPROVED -> EXPORTING -> EXPORTED -> PRINTING -> PRINTED -> ACTIVATION_PENDING -> ACTIVATED`
+
+Exception states are `FAILED`, `CANCELLED`, and `VOIDED`. `print_job_items` links print jobs to QR codes, and `print_export_files` stores mock or future export artifact metadata. Export files store storage metadata only; real PDF, PNG, SVG, CSV, or JSON rendering is outside the foundation scope.
 
 ## Scanning And Risk
 

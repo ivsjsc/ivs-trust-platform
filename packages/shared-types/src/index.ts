@@ -74,6 +74,36 @@ export enum PrintBatchStatus {
   VOIDED = 'VOIDED'
 }
 
+export enum PrintJobStatus {
+  DRAFT = 'DRAFT',
+  SUBMITTED = 'SUBMITTED',
+  APPROVED = 'APPROVED',
+  EXPORTING = 'EXPORTING',
+  EXPORTED = 'EXPORTED',
+  PRINTING = 'PRINTING',
+  PRINTED = 'PRINTED',
+  ACTIVATION_PENDING = 'ACTIVATION_PENDING',
+  ACTIVATED = 'ACTIVATED',
+  FAILED = 'FAILED',
+  CANCELLED = 'CANCELLED',
+  VOIDED = 'VOIDED'
+}
+
+export enum PrinterDeviceStatus {
+  ACTIVE = 'ACTIVE',
+  INACTIVE = 'INACTIVE',
+  MAINTENANCE = 'MAINTENANCE',
+  REVOKED = 'REVOKED'
+}
+
+export enum PrintExportFormat {
+  CSV = 'CSV',
+  JSON = 'JSON',
+  PDF_MANIFEST = 'PDF_MANIFEST',
+  PNG_ZIP = 'PNG_ZIP',
+  SVG_ZIP = 'SVG_ZIP'
+}
+
 export enum OrderStatus {
   DRAFT = 'DRAFT',
   PENDING_PAYMENT = 'PENDING_PAYMENT',
