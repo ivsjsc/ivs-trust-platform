@@ -2,6 +2,7 @@ import { Controller, Get, Inject, Param, Req, UseGuards } from '@nestjs/common';
 import { QrCoreService } from '@ivs/qr-core';
 import type { PublicVerifyResponse } from '@ivs/shared-types';
 import { QrStatus } from '@ivs/shared-types';
+import { Public } from '@ivs/auth-core';
 import type { Request } from 'express';
 import { AntiCloneScanCounterService } from '../scan/anti-clone-scan-counter.service';
 import { SCAN_FREQUENCY_RULE_CODE } from '../scan/scan-frequency-anomaly.service';
@@ -10,6 +11,7 @@ import { QR_CORE_SERVICE } from './qr-core.tokens';
 import { VerifyRateLimitGuard } from './verify-rate-limit.guard';
 
 @Controller('/v1/verify')
+@Public()
 export class VerifyController {
   constructor(
     @Inject(QR_CORE_SERVICE) private readonly qrCoreService: QrCoreService,

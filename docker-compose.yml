@@ -45,6 +45,10 @@ services:
       SCAN_FREQUENCY_MAX_SCANS: ${SCAN_FREQUENCY_MAX_SCANS:-5}
       ANTI_CLONE_WINDOW_SECONDS: ${ANTI_CLONE_WINDOW_SECONDS:-60}
       ANTI_CLONE_MAX_SCANS_PER_WINDOW: ${ANTI_CLONE_MAX_SCANS_PER_WINDOW:-5}
+      FIREBASE_PROJECT_ID: ${FIREBASE_PROJECT_ID:-ecommerce-acf}
+      FIREBASE_SERVICE_ACCOUNT_JSON: ${FIREBASE_SERVICE_ACCOUNT_JSON:-}
+      ALLOW_INSECURE_AUTH_HEADERS: "false"
+      FRONTEND_ORIGINS: ${FRONTEND_ORIGINS:-https://qr.acfmart.vn,https://acfmart.vn}
     depends_on:
       postgres:
         condition: service_healthy

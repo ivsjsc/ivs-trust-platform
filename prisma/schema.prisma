@@ -140,8 +140,15 @@ enum FraudCaseStatus {
   CLOSED
 }
 
+enum ScanRiskEventStatus {
+  OPEN
+  RESOLVED
+  DISMISSED
+}
+
 model User {
   id           String    @id @default(uuid())
+  firebaseUid  String?   @unique @map("firebase_uid")
   email        String    @unique
   phone        String?   @unique
   displayName  String?   @map("display_name")
@@ -689,18 +696,23 @@ model ScanLocation {
 }
 
 model ScanRiskEvent {
-  id          String   @id @default(uuid())
-  scanLogId   String   @map("scan_log_id")
-  qrCodeId    String?  @map("qr_code_id")
-  ruleCode    String   @map("rule_code")
-  severity    String
-  message     String
-  dedupeKey   String?  @unique @map("dedupe_key")
-  metadata    Json?
-  createdAt   DateTime @default(now()) @map("created_at")
+  id              String               @id @default(uuid())
+  scanLogId       String               @map("scan_log_id")
+  qrCodeId        String?              @map("qr_code_id")
+  ruleCode        String               @map("rule_code")
+  severity        String
+  message         String
+  dedupeKey       String?              @unique @map("dedupe_key")
+  metadata        Json?
+  status          ScanRiskEventStatus  @default(OPEN)
+  resolvedAt      DateTime?            @map("resolved_at")
+  resolvedById    String?              @map("resolved_by_id")
+  resolutionNote  String?              @map("resolution_note")
+  createdAt       DateTime             @default(now()) @map("created_at")
 
   @@index([scanLogId])
   @@index([qrCodeId, createdAt])
+  @@index([status])
   @@map("scan_risk_events")
 }
 

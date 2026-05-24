@@ -1,7 +1,8 @@
-import { Body, Controller, Get, Inject, NotFoundException, Param, Post, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Inject, NotFoundException, Param, Post, UseGuards } from '@nestjs/common';
 import { QrCoreService } from '@ivs/qr-core';
 import type { ProductSummary, SellerSummary } from '@ivs/shared-types';
-import type { Request } from 'express';
+import { CurrentUser } from '@ivs/auth-core';
+import type { AuthenticatedUser } from '@ivs/auth-core';
 import { QR_CORE_SERVICE } from '../qr-core/qr-core.tokens';
 import { AdminGuard } from './admin.guard';
 
@@ -27,13 +28,13 @@ export class AdminQrBatchController {
   constructor(@Inject(QR_CORE_SERVICE) private readonly qrCoreService: QrCoreService) {}
 
   @Post('qr-batches')
-  async createBatch(@Body() body: CreateQrBatchBody, @Req() request: Request) {
+  async createBatch(@Body() body: CreateQrBatchBody, @CurrentUser() user: AuthenticatedUser) {
     const batch = await this.qrCoreService.createQrBatch({
       sellerId: body.sellerId,
       productId: body.productId,
       skuId: body.skuId,
       quantity: body.quantity,
-      actorId: getAdminActorId(request)
+      actorId: user.userId
     });
 
     return toBatchResponse(batch);
@@ -87,28 +88,28 @@ export class AdminQrBatchController {
   }
 
   @Post('qr-batches/:id/pending-print')
-  async markPendingPrint(@Param('id') id: string, @Req() request: Request) {
-    return toBatchResponse(await this.qrCoreService.markBatchPendingPrint(id, getAdminActorId(request)));
+  async markPendingPrint(@Param('id') id: string, @CurrentUser() user: AuthenticatedUser) {
+    return toBatchResponse(await this.qrCoreService.markBatchPendingPrint(id, user.userId));
   }
 
   @Post('qr-batches/:id/printed')
-  async markPrinted(@Param('id') id: string, @Req() request: Request) {
-    return toBatchResponse(await this.qrCoreService.markBatchPrinted(id, getAdminActorId(request)));
+  async markPrinted(@Param('id') id: string, @CurrentUser() user: AuthenticatedUser) {
+    return toBatchResponse(await this.qrCoreService.markBatchPrinted(id, user.userId));
   }
 
   @Post('qr-batches/:id/activate')
-  async activate(@Param('id') id: string, @Req() request: Request) {
-    return toBatchResponse(await this.qrCoreService.activateBatch(id, getAdminActorId(request)));
+  async activate(@Param('id') id: string, @CurrentUser() user: AuthenticatedUser) {
+    return toBatchResponse(await this.qrCoreService.activateBatch(id, user.userId));
   }
 
   @Post('qr-batches/:id/lock')
-  async lock(@Param('id') id: string, @Req() request: Request) {
-    return toBatchResponse(await this.qrCoreService.lockBatch(id, getAdminActorId(request)));
+  async lock(@Param('id') id: string, @CurrentUser() user: AuthenticatedUser) {
+    return toBatchResponse(await this.qrCoreService.lockBatch(id, user.userId));
   }
 
   @Post('qr-batches/:id/void')
-  async void(@Param('id') id: string, @Req() request: Request) {
-    return toBatchResponse(await this.qrCoreService.voidBatch(id, getAdminActorId(request)));
+  async void(@Param('id') id: string, @CurrentUser() user: AuthenticatedUser) {
+    return toBatchResponse(await this.qrCoreService.voidBatch(id, user.userId));
   }
 
   @Get('qr-batches/:id')
@@ -138,9 +139,6 @@ export class AdminQrBatchController {
   }
 }
 
-function getAdminActorId(request: Request): string | undefined {
-  return request.header('x-admin-user-id') ?? undefined;
-}
 
 function toBatchResponse(batch: { id: string; sellerId: string; productId: string; skuId?: string; quantity: number; status: string; createdAt: Date }) {
   return {

@@ -3,12 +3,13 @@ import { AdminGuard } from '../admin/admin.guard';
 import { QrCoreModule } from '../qr-core/qr-core.module';
 import { AdminSellerKycController } from './admin-seller-kyc.controller';
 import { MockEKycProvider } from './ekyc.provider';
+import { SellerQrController } from './seller-qr.controller';
 import { SellersController } from './sellers.controller';
 import { SellersService } from './sellers.service';
 
 @Module({
   imports: [QrCoreModule],
-  controllers: [SellersController, AdminSellerKycController],
+  controllers: [SellersController, AdminSellerKycController, SellerQrController],
   providers: [
     SellersService,
     AdminGuard,
