@@ -39,8 +39,8 @@ describeIfDb('Phase 2 KYC, product moderation, and QR batch request workflow', (
         if (uid === 'admin_phase2') {
           return { userId: 'admin_phase2', email: 'admin@test.com', roles: ['OWNER', 'ADMIN'], sellerId: undefined };
         }
-        if (uid === 'seller_user_phase2') {
-          return { userId: 'seller_user_phase2', email: 'seller@test.com', roles: ['SELLER'], sellerId: undefined };
+        if (uid.startsWith('seller_user_')) {
+          return { userId: uid, email: `${uid}@test.com`, roles: ['SELLER'], sellerId: undefined };
         }
         return null;
       })
@@ -60,6 +60,36 @@ describeIfDb('Phase 2 KYC, product moderation, and QR batch request workflow', (
   it('blocks admin endpoints without auth', async () => {
     await request(app.getHttpServer()).get('/v1/admin/moderation/cases').expect(401);
     await request(app.getHttpServer()).post('/v1/admin/seller-kyc/case_1/approve').send({}).expect(401);
+  });
+
+  it('keeps seller onboarding authenticated and protected routes closed to unauthenticated or seller users', async () => {
+    await request(app.getHttpServer())
+      .post('/v1/sellers/register')
+      .send({
+        code: 'seller-phase2-unauth-register',
+        displayName: 'seller-phase2-unauth-register',
+        profile: {
+          sellerType: 'BUSINESS',
+          legalName: 'Unauthenticated Seller Co',
+          countryCode: 'VN',
+          contactEmail: 'seller-phase2-unauth-register@example.test'
+        }
+      })
+      .expect(401);
+
+    await request(app.getHttpServer()).get('/v1/sellers/me').expect(401);
+    await request(app.getHttpServer()).post('/v1/sellers/me/kyc/submit').send({ documents: [] }).expect(401);
+    await request(app.getHttpServer()).get('/v1/admin/qr/dashboard').expect(401);
+    await request(app.getHttpServer()).get('/v1/admin/qr/dashboard').set(sellerHeaders).expect(403);
+
+    const seller = await registerSeller('seller-phase2-auth-register', { 'x-user-id': 'seller_user_contract' });
+
+    expect(seller).toMatchObject({
+      code: 'seller-phase2-auth-register',
+      displayName: 'seller-phase2-auth-register',
+      status: 'ACTIVE',
+      kycStatus: 'DRAFT'
+    });
   });
 
   it('enforces Seller KYC + product approval + valid batch before QR batch request approval', async () => {
