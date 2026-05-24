@@ -1,7 +1,9 @@
 import { INestApplication } from '@nestjs/common';
+import { APP_GUARD } from '@nestjs/core';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
 import { PrintBatchStatus, QrStatus } from '@ivs/shared-types';
+import { FirebaseAuthGuard, USER_RESOLVER } from '@ivs/auth-core';
 import { AppModule } from '../src/app.module';
 import { PrismaService } from '../src/infrastructure/prisma/prisma.service';
 
@@ -9,8 +11,7 @@ describe('Phase 3 admin QR printing APIs', () => {
   let app: INestApplication;
   let prisma: InMemoryPrismaService;
   const adminHeaders = {
-    'x-admin-role': 'admin',
-    'x-admin-user-id': 'admin_phase3'
+    'x-user-id': 'admin_phase3'
   };
 
   beforeAll(async () => {
@@ -21,6 +22,8 @@ describe('Phase 3 admin QR printing APIs', () => {
     process.env.SKIP_PRISMA_CONNECT = 'true';
     process.env.RATE_LIMIT_DISABLED = 'true';
     process.env.REDIS_URL = '';
+    process.env.ALLOW_INSECURE_AUTH_HEADERS = 'true';
+    process.env.NODE_ENV = 'test';
 
     prisma = new InMemoryPrismaService();
     const moduleRef = await Test.createTestingModule({
@@ -28,6 +31,13 @@ describe('Phase 3 admin QR printing APIs', () => {
     })
       .overrideProvider(PrismaService)
       .useValue(prisma)
+      .overrideProvider(USER_RESOLVER)
+      .useValue(async (uid: string) => {
+        if (uid === 'admin_phase3') {
+          return { userId: 'admin_phase3', email: 'admin@test.com', roles: ['OWNER', 'ADMIN'], sellerId: undefined };
+        }
+        return null;
+      })
       .compile();
 
     app = moduleRef.createNestApplication();
@@ -42,18 +52,18 @@ describe('Phase 3 admin QR printing APIs', () => {
     prisma.reset();
   });
 
-  it('blocks admin printing endpoints without AdminGuard headers', async () => {
-    await request(app.getHttpServer()).post('/v1/admin/print-templates').send({}).expect(403);
-    await request(app.getHttpServer()).post('/v1/admin/printer-devices').send({}).expect(403);
-    await request(app.getHttpServer()).post('/v1/admin/print-jobs').send({}).expect(403);
+  it('blocks admin printing endpoints without auth', async () => {
+    await request(app.getHttpServer()).post('/v1/admin/print-templates').send({}).expect(401);
+    await request(app.getHttpServer()).post('/v1/admin/printer-devices').send({}).expect(401);
+    await request(app.getHttpServer()).post('/v1/admin/print-jobs').send({}).expect(401);
   });
 
-  it('blocks compliance endpoints without AdminGuard headers', async () => {
-    await request(app.getHttpServer()).get('/v1/admin/compliance/qr-batches/batch_1/trace').expect(403);
-    await request(app.getHttpServer()).get('/v1/admin/compliance/print-jobs/job_1/audit').expect(403);
-    await request(app.getHttpServer()).get('/v1/admin/compliance/qr-codes/public_1/trace').expect(403);
-    await request(app.getHttpServer()).get('/v1/admin/compliance/sellers/seller_1/qr-summary').expect(403);
-    await request(app.getHttpServer()).get('/v1/admin/compliance/products/product_1/qr-summary').expect(403);
+  it('blocks compliance endpoints without auth', async () => {
+    await request(app.getHttpServer()).get('/v1/admin/compliance/qr-batches/batch_1/trace').expect(401);
+    await request(app.getHttpServer()).get('/v1/admin/compliance/print-jobs/job_1/audit').expect(401);
+    await request(app.getHttpServer()).get('/v1/admin/compliance/qr-codes/public_1/trace').expect(401);
+    await request(app.getHttpServer()).get('/v1/admin/compliance/sellers/seller_1/qr-summary').expect(401);
+    await request(app.getHttpServer()).get('/v1/admin/compliance/products/product_1/qr-summary').expect(401);
   });
 
   it('creates and archives print templates with pagination', async () => {

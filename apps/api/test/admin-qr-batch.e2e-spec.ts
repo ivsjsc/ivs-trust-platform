@@ -1,6 +1,7 @@
 import { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
+import { USER_RESOLVER } from '@ivs/auth-core';
 import { AppModule } from '../src/app.module';
 
 describe('Admin QR batch endpoints', () => {
@@ -14,10 +15,20 @@ describe('Admin QR batch endpoints', () => {
     process.env.SKIP_PRISMA_CONNECT = 'true';
     process.env.RATE_LIMIT_DISABLED = 'true';
     process.env.REDIS_URL = '';
+    process.env.ALLOW_INSECURE_AUTH_HEADERS = 'true';
+    process.env.NODE_ENV = 'test';
 
     const moduleRef = await Test.createTestingModule({
       imports: [AppModule]
-    }).compile();
+    })
+      .overrideProvider(USER_RESOLVER)
+      .useValue(async (uid: string) => {
+        if (uid === 'admin_1') {
+          return { userId: 'admin_1', email: 'admin@test.com', roles: ['OWNER', 'ADMIN'], sellerId: undefined };
+        }
+        return null;
+      })
+      .compile();
 
     app = moduleRef.createNestApplication();
     await app.init();
@@ -27,14 +38,13 @@ describe('Admin QR batch endpoints', () => {
     await app.close();
   });
 
-  it('blocks admin QR batch endpoints without the admin guard header', async () => {
-    await request(app.getHttpServer()).post('/v1/admin/qr-batches').send({}).expect(403);
+  it('blocks admin QR batch endpoints without auth', async () => {
+    await request(app.getHttpServer()).post('/v1/admin/qr-batches').send({}).expect(401);
   });
 
   it('runs the admin batch lifecycle happy path without returning QR secrets', async () => {
     const adminHeaders = {
-      'x-admin-role': 'admin',
-      'x-admin-user-id': 'admin_1'
+      'x-user-id': 'admin_1'
     };
     const created = await request(app.getHttpServer())
       .post('/v1/admin/qr-batches')

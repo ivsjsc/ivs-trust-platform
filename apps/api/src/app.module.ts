@@ -6,6 +6,7 @@ import { AuthModule } from './modules/auth/auth.module';
 import { ComplianceModule } from './modules/compliance/compliance.module';
 import { EscrowModule } from './modules/escrow/escrow.module';
 import { FraudModule } from './modules/fraud/fraud.module';
+import { HealthModule } from './modules/health/health.module';
 import { ModerationModule } from './modules/moderation/moderation.module';
 import { OrdersModule } from './modules/orders/orders.module';
 import { ProductsModule } from './modules/products/products.module';
@@ -22,6 +23,7 @@ import { PrismaModule } from './infrastructure/prisma/prisma.module';
     ConfigModule.forRoot({ isGlobal: true }),
     PrismaModule,
     AuthModule,
+    HealthModule,
     UsersModule,
     SellersModule,
     ProductsModule,

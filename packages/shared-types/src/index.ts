@@ -131,6 +131,12 @@ export enum FraudCaseStatus {
   CLOSED = 'CLOSED'
 }
 
+export enum ScanRiskEventStatus {
+  OPEN = 'OPEN',
+  RESOLVED = 'RESOLVED',
+  DISMISSED = 'DISMISSED',
+}
+
 export type PublicVerifyResult = 'GENUINE' | 'SUSPECT' | 'INVALID' | 'VOIDED' | 'EXPIRED';
 
 export interface ProductSummary {

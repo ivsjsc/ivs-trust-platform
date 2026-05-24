@@ -2,16 +2,18 @@ import { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import type { Request as ExpressRequest } from 'express';
 import request from 'supertest';
+import { USER_RESOLVER } from '@ivs/auth-core';
 import { AppModule } from '../src/app.module';
 import { PrismaService } from '../src/infrastructure/prisma/prisma.service';
 import { getActorId, getAdminActorId } from '../src/modules/common/request-context';
 
-describe('Phase 2 KYC, product moderation, and QR batch request workflow', () => {
+const describeIfDb = process.env.DATABASE_URL && !process.env.DATABASE_URL.includes('skip') ? describe : describe.skip;
+
+describeIfDb('Phase 2 KYC, product moderation, and QR batch request workflow', () => {
   let app: INestApplication;
   let prisma: PrismaService;
   const adminHeaders = {
-    'x-admin-role': 'admin',
-    'x-admin-user-id': 'admin_phase2'
+    'x-user-id': 'admin_phase2'
   };
   const sellerHeaders = {
     'x-user-id': 'seller_user_phase2'
@@ -22,13 +24,27 @@ describe('Phase 2 KYC, product moderation, and QR batch request workflow', () =>
     process.env.QR_HMAC_ACTIVE_KID = 'v1';
     process.env.QR_HMAC_ALGORITHM = 'HMAC-SHA256';
     process.env.USE_IN_MEMORY_REPOSITORIES = 'false';
-    process.env.SKIP_PRISMA_CONNECT = 'false';
+    process.env.SKIP_PRISMA_CONNECT = 'true';
+    process.env.DATABASE_URL = process.env.DATABASE_URL || 'postgresql://skip:skip@localhost:5432/skip';
     process.env.RATE_LIMIT_DISABLED = 'true';
     process.env.REDIS_URL = '';
+    process.env.ALLOW_INSECURE_AUTH_HEADERS = 'true';
+    process.env.NODE_ENV = 'test';
 
     const moduleRef = await Test.createTestingModule({
       imports: [AppModule]
-    }).compile();
+    })
+      .overrideProvider(USER_RESOLVER)
+      .useValue(async (uid: string) => {
+        if (uid === 'admin_phase2') {
+          return { userId: 'admin_phase2', email: 'admin@test.com', roles: ['OWNER', 'ADMIN'], sellerId: undefined };
+        }
+        if (uid === 'seller_user_phase2') {
+          return { userId: 'seller_user_phase2', email: 'seller@test.com', roles: ['SELLER'], sellerId: undefined };
+        }
+        return null;
+      })
+      .compile();
 
     app = moduleRef.createNestApplication();
     await app.init();
@@ -41,9 +57,9 @@ describe('Phase 2 KYC, product moderation, and QR batch request workflow', () =>
     await app.close();
   });
 
-  it('blocks admin endpoints without AdminGuard placeholder headers', async () => {
-    await request(app.getHttpServer()).get('/v1/admin/moderation/cases').expect(403);
-    await request(app.getHttpServer()).post('/v1/admin/seller-kyc/case_1/approve').send({}).expect(403);
+  it('blocks admin endpoints without auth', async () => {
+    await request(app.getHttpServer()).get('/v1/admin/moderation/cases').expect(401);
+    await request(app.getHttpServer()).post('/v1/admin/seller-kyc/case_1/approve').send({}).expect(401);
   });
 
   it('enforces Seller KYC + product approval + valid batch before QR batch request approval', async () => {
