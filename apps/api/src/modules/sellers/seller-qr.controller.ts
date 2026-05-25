@@ -1,10 +1,12 @@
 import {
+  BadRequestException,
   Body,
   Controller,
   ForbiddenException,
   Get,
   Inject,
   Param,
+  Patch,
   Post,
   Query,
 } from '@nestjs/common';
@@ -150,6 +152,7 @@ export class SellerQrController {
   async getQrBatchPrintFile(
     @Param('id') id: string,
     @CurrentUser() user: AuthenticatedUser,
+    @Query('format') format?: string,
   ) {
     const sellerId = this.getSellerId(user);
     const batch = await this.qrCoreService.getBatch(id);
@@ -159,13 +162,28 @@ export class SellerQrController {
     }
 
     const qrCodes = await this.qrCoreService.getCodesByBatchId(id);
+    const items = qrCodes.map((qr) => ({
+      publicCode: qr.publicCode,
+      status: qr.status,
+      serialNo: qr.serialNo,
+    }));
+    const artifact = buildPrintArtifact(id, normalizePrintFormat(format), items);
+
     return {
       batchId: id,
-      qrCodes: qrCodes.map((qr) => ({
-        publicCode: qr.publicCode,
-        status: qr.status,
-        serialNo: qr.serialNo,
-      })),
+      format: artifact.format,
+      contentType: artifact.contentType,
+      fileName: artifact.fileName,
+      artifact: artifact.content
+        ? {
+            format: artifact.format,
+            contentType: artifact.contentType,
+            fileName: artifact.fileName,
+            encoding: 'utf-8',
+            content: artifact.content,
+          }
+        : null,
+      qrCodes: items,
     };
   }
 
@@ -285,4 +303,235 @@ export class SellerQrController {
       printerConfig: (seller?.metadata as any)?.printerConfig ?? null,
     };
   }
+
+  @Patch('printer-profile')
+  async updatePrinterProfile(
+    @CurrentUser() user: AuthenticatedUser,
+    @Body() body: UpdatePrinterProfileDto,
+  ) {
+    const sellerId = this.getSellerId(user);
+    const existing = await this.prisma.seller.findUnique({
+      where: { id: sellerId },
+      select: { id: true, displayName: true, metadata: true },
+    });
+
+    if (!existing) {
+      throw new ForbiddenException('No seller profile linked to this user');
+    }
+
+    const printerConfig = normalizePrinterConfig(body);
+    const metadata = isPlainRecord(existing.metadata) ? existing.metadata : {};
+    const seller = await this.prisma.seller.update({
+      where: { id: sellerId },
+      data: {
+        metadata: {
+          ...metadata,
+          printerConfig,
+        } as any,
+      },
+      select: { id: true, displayName: true, metadata: true },
+    });
+
+    return {
+      sellerId,
+      displayName: seller.displayName,
+      printerConfig: (seller.metadata as any)?.printerConfig ?? null,
+    };
+  }
+}
+
+interface UpdatePrinterProfileDto {
+  printerConfig?: unknown;
+  printerModel?: unknown;
+  connectionType?: unknown;
+  ipAddress?: unknown;
+  dpi?: unknown;
+  labelWidth?: unknown;
+  labelHeight?: unknown;
+  preferredFormat?: unknown;
+  templateId?: unknown;
+}
+
+interface PrintQrItem {
+  publicCode: string;
+  status: string;
+  serialNo: string;
+}
+
+type PrintArtifactFormat = 'json' | 'html' | 'zpl';
+
+function normalizePrinterConfig(body: unknown): Record<string, unknown> {
+  if (!isPlainRecord(body)) {
+    throw new BadRequestException('Printer profile payload must be an object');
+  }
+
+  const source = body.printerConfig === undefined ? body : body.printerConfig;
+  if (!isPlainRecord(source)) {
+    throw new BadRequestException('printerConfig must be an object');
+  }
+
+  const config: Record<string, unknown> = {};
+
+  if ('printerModel' in source) {
+    config.printerModel = readOptionalString(source.printerModel, 'printerModel', 100);
+  }
+
+  if ('connectionType' in source) {
+    const value = readOptionalString(source.connectionType, 'connectionType', 16);
+    if (value !== 'usb' && value !== 'lan') {
+      throw new BadRequestException('connectionType must be usb or lan');
+    }
+    config.connectionType = value;
+  }
+
+  if ('ipAddress' in source) {
+    config.ipAddress =
+      source.ipAddress === null || source.ipAddress === ''
+        ? null
+        : readOptionalString(source.ipAddress, 'ipAddress', 64);
+  }
+
+  if ('dpi' in source) {
+    config.dpi = readNumberInRange(source.dpi, 'dpi', 72, 1200);
+  }
+
+  if ('labelWidth' in source) {
+    config.labelWidth = readNumberInRange(source.labelWidth, 'labelWidth', 5, 500);
+  }
+
+  if ('labelHeight' in source) {
+    config.labelHeight = readNumberInRange(source.labelHeight, 'labelHeight', 5, 500);
+  }
+
+  if ('preferredFormat' in source) {
+    const value = readOptionalString(source.preferredFormat, 'preferredFormat', 16);
+    if (!['json', 'html', 'zpl'].includes(value)) {
+      throw new BadRequestException('preferredFormat must be json, html, or zpl');
+    }
+    config.preferredFormat = value;
+  }
+
+  if ('templateId' in source) {
+    config.templateId = readOptionalString(source.templateId, 'templateId', 128);
+  }
+
+  if (Object.keys(config).length === 0) {
+    throw new BadRequestException('Printer profile payload does not contain supported fields');
+  }
+
+  return config;
+}
+
+function readOptionalString(value: unknown, field: string, maxLength: number): string {
+  if (typeof value !== 'string') {
+    throw new BadRequestException(`${field} must be a string`);
+  }
+  const trimmed = value.trim();
+  if (!trimmed) {
+    throw new BadRequestException(`${field} must not be empty`);
+  }
+  if (trimmed.length > maxLength) {
+    throw new BadRequestException(`${field} is too long`);
+  }
+  return trimmed;
+}
+
+function readNumberInRange(value: unknown, field: string, min: number, max: number): number {
+  const parsed = typeof value === 'number' ? value : Number(value);
+  if (!Number.isFinite(parsed) || parsed < min || parsed > max) {
+    throw new BadRequestException(`${field} must be between ${min} and ${max}`);
+  }
+  return parsed;
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function normalizePrintFormat(value: string | undefined): PrintArtifactFormat {
+  const normalized = (value ?? 'json').toLowerCase();
+  if (normalized === 'json' || normalized === 'html' || normalized === 'zpl') {
+    return normalized;
+  }
+  if (normalized === 'pdf') {
+    return 'html';
+  }
+  throw new BadRequestException('format must be json, html, zpl, or pdf');
+}
+
+function buildPrintArtifact(batchId: string, format: PrintArtifactFormat, qrCodes: PrintQrItem[]) {
+  if (format === 'zpl') {
+    return {
+      format,
+      contentType: 'application/vnd.zebra-zpl',
+      fileName: `ivs-qr-batch-${batchId}.zpl`,
+      content: buildZpl(batchId, qrCodes),
+    };
+  }
+
+  if (format === 'html') {
+    return {
+      format,
+      contentType: 'text/html; charset=utf-8',
+      fileName: `ivs-qr-batch-${batchId}.html`,
+      content: buildHtmlLabels(batchId, qrCodes),
+    };
+  }
+
+  return {
+    format,
+    contentType: 'application/json; charset=utf-8',
+    fileName: `ivs-qr-batch-${batchId}.json`,
+    content: null,
+  };
+}
+
+function buildZpl(batchId: string, qrCodes: PrintQrItem[]): string {
+  return qrCodes
+    .map((qr, index) => {
+      const y = 32 + (index % 2) * 360;
+      const verifyUrl = `https://qr.acfmart.vn/verify/${encodeURIComponent(qr.publicCode)}`;
+      return [
+        '^XA',
+        '^CI28',
+        `^FO32,${y}^A0N,28,28^FDQRVerified by IVS^FS`,
+        `^FO32,${y + 36}^A0N,22,22^FDSerial: ${escapeZpl(qr.serialNo)}^FS`,
+        `^FO32,${y + 68}^BQN,2,6^FDLA,${verifyUrl}^FS`,
+        `^FO210,${y + 84}^A0N,18,18^FD${escapeZpl(qr.publicCode)}^FS`,
+        '^XZ',
+      ].join('\n');
+    })
+    .join('\n');
+}
+
+function buildHtmlLabels(batchId: string, qrCodes: PrintQrItem[]): string {
+  const labels = qrCodes
+    .map((qr) => {
+      const verifyUrl = `https://qr.acfmart.vn/verify/${encodeURIComponent(qr.publicCode)}`;
+      return `<article class="label"><div class="brand">QRVerified by IVS</div><div class="serial">Serial: ${escapeHtml(qr.serialNo)}</div><div class="url">${escapeHtml(verifyUrl)}</div><div class="code">${escapeHtml(qr.publicCode)}</div></article>`;
+    })
+    .join('');
+
+  return `<!doctype html><html><head><meta charset="utf-8"><title>IVS QR Batch ${escapeHtml(batchId)}</title><style>@page{size:50mm 30mm;margin:0}body{margin:0;font-family:Arial,sans-serif}.sheet{display:flex;flex-wrap:wrap}.label{box-sizing:border-box;width:50mm;height:30mm;padding:3mm;border:1px dashed #999;display:flex;flex-direction:column;gap:1.5mm;break-inside:avoid}.brand{font-size:9px;font-weight:700}.serial{font-size:8px;font-weight:700}.url{font-size:7px;line-height:1.25;overflow-wrap:anywhere}.code{font-size:6px;color:#444;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}</style></head><body><main class="sheet">${labels}</main></body></html>`;
+}
+
+function escapeHtml(value: string): string {
+  return value.replace(/[&<>"']/g, (char) => {
+    switch (char) {
+      case '&':
+        return '&amp;';
+      case '<':
+        return '&lt;';
+      case '>':
+        return '&gt;';
+      case '"':
+        return '&quot;';
+      default:
+        return '&#39;';
+    }
+  });
+}
+
+function escapeZpl(value: string): string {
+  return value.replace(/[\^~]/g, '');
 }
