@@ -1,8 +1,11 @@
 import 'reflect-metadata';
 import { NestFactory } from '@nestjs/core';
 import { AppModule } from './app.module';
+import { validateStartupEnv } from './config/startup-env.validation';
 
 async function bootstrap(): Promise<void> {
+  validateStartupEnv();
+
   const app = await NestFactory.create(AppModule);
   const frontendOrigins = parseFrontendOrigins(process.env.FRONTEND_ORIGINS);
 
