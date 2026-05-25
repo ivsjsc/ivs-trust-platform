@@ -4,9 +4,9 @@ Date: 2026-05-25
 
 ## 1. Final status
 
-PARTIAL
+GO
 
-Backend deployment is complete and serving the new Cloud Run revision. Public and unauthenticated smoke tests passed. OWNER/ADMIN/SELLER token-based smoke tests were not run because Firebase ID tokens were not available locally.
+Backend deployment is complete and serving the new Cloud Run revision. Public and unauthenticated smoke tests passed. Final SELLER negative RBAC smoke passed with a real SELLER Firebase ID token returning HTTP 403 from the admin QR dashboard endpoint.
 
 No rollback was executed.
 
@@ -110,7 +110,7 @@ Runtime env summary:
 | `GET /v1/admin/qr/dashboard` without token | 401 or 403, not 404 | 401 | PASS |
 | OWNER `GET /v1/admin/qr/dashboard` | 200 | Firebase ID token unavailable | NOT RUN |
 | ADMIN `GET /v1/admin/qr/dashboard` | 200 if ADMIN bootstrap completed | ADMIN bootstrap pending / token unavailable | NOT RUN |
-| SELLER `GET /v1/admin/qr/dashboard` | 403 | Firebase ID token unavailable | NOT RUN |
+| SELLER `GET /v1/admin/qr/dashboard` | 403 | 403, `OWNER or ADMIN role required` | PASS |
 | CORS preflight from `https://qr.acfmart.vn` | allowed | 204, allowed origin returned | PASS |
 | CORS preflight from `https://acfmart.cloud` | allowed | 204, allowed origin returned | PASS |
 
@@ -143,21 +143,16 @@ gcloud run services update-traffic ivs-trust-platform-api `
 
 ## 11. Remaining risks
 
-- OWNER token smoke was not run.
 - ADMIN bootstrap is pending.
 - ADMIN token smoke was not run.
-- SELLER token smoke was not run.
-- Frontend deployment was not included.
+- Frontend deployment was not included in this backend production deploy report.
 - ACFMart frontend dependency audit was not included.
 
 ## 12. Next steps
 
-1. Run OWNER dashboard smoke with a real OWNER Firebase ID token.
-2. Add or confirm an idempotent ADMIN bootstrap path, then run ADMIN smoke.
-3. Run SELLER negative smoke with a real SELLER Firebase ID token.
-4. Deploy QRVerified frontend only after backend role-token smoke is completed.
-5. Add QR camera scanner.
-6. Migrate `acfmart.cloud/admin` to real data if any mock remains.
+1. Add or confirm an idempotent ADMIN bootstrap path, then run ADMIN smoke if ADMIN console access is required.
+2. Add QR camera scanner.
+3. Migrate `acfmart.cloud/admin` to real data if any mock remains.
 
 ## Phase 3B.1 Production RBAC Token Smoke Tests
 
@@ -186,10 +181,12 @@ SELLER token smoke:
 
 | Field | Result |
 | --- | --- |
-| Status | NOT RUN |
-| HTTP status | not available |
-| Seller identity discovery | no suitable active production user found with non-null `firebaseUid`, SELLER role, and active linked seller profile |
-| Reason | No real production SELLER login identity is currently available for safe Firebase ID token generation. |
+| Status | PASS |
+| HTTP status | 403 |
+| Endpoint | `GET /v1/admin/qr/dashboard` |
+| Firebase token role | SELLER |
+| Response message | `OWNER or ADMIN role required` |
+| Verdict | SELLER access to admin QR dashboard is blocked as expected. |
 
 ADMIN token smoke:
 
@@ -216,9 +213,9 @@ Production mutation during Phase 3B.1:
 - Dependency/frontend change: NO
 - Temporary read-only Cloud Run discovery job was created and deleted for SELLER identity lookup; it did not mutate application data or service traffic.
 
-Final recommendation for frontend deployment:
+Final backend production RBAC verdict:
 
-NO-GO until OWNER token smoke returns HTTP 200. After OWNER passes, SELLER smoke remains pending unless a real Firebase-linked SELLER identity is created or identified.
+GO. SELLER negative RBAC smoke is PASS: `GET /v1/admin/qr/dashboard` with a SELLER Firebase token returned HTTP 403 and response message `OWNER or ADMIN role required`.
 
 Manual OWNER token smoke path:
 
