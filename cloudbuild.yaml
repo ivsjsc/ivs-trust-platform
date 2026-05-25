@@ -1,0 +1,12 @@
+steps:
+  - name: gcr.io/cloud-builders/docker
+    args:
+      - build
+      - -f
+      - apps/api/Dockerfile
+      - -t
+      - asia-southeast1-docker.pkg.dev/ecommerce-acf/ivs-trust-platform/api:latest
+      - .
+
+images:
+  - asia-southeast1-docker.pkg.dev/ecommerce-acf/ivs-trust-platform/api:latest
