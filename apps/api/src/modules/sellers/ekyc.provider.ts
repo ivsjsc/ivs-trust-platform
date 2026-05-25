@@ -1,3 +1,7 @@
+import { Injectable } from '@nestjs/common';
+
+export const EKYC_PROVIDER = 'EKYC_PROVIDER';
+
 export interface EKycResult {
   verified: boolean;
   riskScore: number;
@@ -19,6 +23,7 @@ export interface EKycProvider {
   }): Promise<EKycResult>;
 }
 
+@Injectable()
 export class MockEKycProvider implements EKycProvider {
   async verify(input: {
     sellerId: string;

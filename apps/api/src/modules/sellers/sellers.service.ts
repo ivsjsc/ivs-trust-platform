@@ -3,6 +3,7 @@ import type { AuditLogger } from '@ivs/audit-core';
 import { KycStatus } from '@ivs/shared-types';
 import { PrismaService } from '../../infrastructure/prisma/prisma.service';
 import { AUDIT_LOGGER } from '../qr-core/qr-core.tokens';
+import { EKYC_PROVIDER } from './ekyc.provider';
 import type { EKycProvider } from './ekyc.provider';
 import { assertKycStatusTransition } from './kyc-lifecycle';
 
@@ -29,7 +30,7 @@ export class SellersService {
   constructor(
     private readonly prisma: PrismaService,
     @Inject(AUDIT_LOGGER) private readonly auditLogger: AuditLogger,
-    @Inject('EKYC_PROVIDER') private readonly ekycProvider: EKycProvider
+    @Inject(EKYC_PROVIDER) private readonly ekycProvider: EKycProvider
   ) {}
 
   async register(input: {
