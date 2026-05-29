@@ -1,0 +1,4 @@
+gcloud run services update ivs-trust-api `
+  --project ecommerce-acf `
+  --region asia-southeast1 `
+  --update-env-vars '^#^NODE_ENV=production#DATABASE_URL=postgresql://USER:REAL_PASSWORD@HOST:5432/DATABASE?schema=public#QR_HMAC_KEYS={"v1":"REAL_RANDOM_SECRET"}#QR_HMAC_ACTIVE_KID=v1#QR_HMAC_ALGORITHM=HMAC-SHA256'
