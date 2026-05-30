@@ -16,6 +16,7 @@
     "prisma:migrate:deploy": "prisma migrate deploy",
     "prisma:studio": "prisma studio",
     "bootstrap:project-admin": "tsx prisma/seed-project-admin.ts",
+    "bootstrap:acfmart-seller": "tsx prisma/seed-acfmart-seller.ts",
     "start:dev": "npm run start:dev --workspace @ivs/api",
     "api:start": "npm run start --workspace @ivs/api",
     "api:start:dev": "npm run start:dev --workspace @ivs/api",

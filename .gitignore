@@ -26,6 +26,17 @@ firebase-service-account*.json
 *.pem
 *.key
 
+# Local deploy scripts that get filled with real secrets. Never commit.
+*.local.ps1
+deploy-env.fill-in.ps1
+
+# One-off ops scripts and exports that contain PII (emails/Firebase UIDs). Never commit.
+firebase-users-export.json
+FIREBASE_UID_RESULTS.md
+get-firebase-uids.ps1
+identify-sellers.ps1
+seed-multiple-sellers.ps1
+
 # Local Prisma artifacts.
 prisma/*.db
 prisma/*.db-journal
