@@ -116,4 +116,40 @@ describe('QR status lifecycle', () => {
     expect(repository.allStatusLogs().filter((log) => log.toStatus === QrStatus.SUSPECT)).toHaveLength(1);
     expect(auditLogger.all().filter((entry) => entry.after?.status === QrStatus.SUSPECT)).toHaveLength(1);
   });
+
+  it('publishAndActivateBatch walks CREATED codes to ACTIVATED so verify returns GENUINE', async () => {
+    const repository = new InMemoryQrRepository();
+    const auditLogger = new InMemoryAuditLogger();
+    const service = new QrCoreService(repository, new StaticHmacKeyProvider({ v1: 'secret' }, 'v1'), auditLogger);
+    const batch = await service.createQrBatch({
+      productId: 'product_pub',
+      skuId: 'sku_pub',
+      sellerId: 'seller_pub',
+      quantity: 2
+    });
+    await service.generateQrCodesForBatch({
+      batchRecordId: batch.id,
+      productId: 'product_pub',
+      skuId: 'sku_pub',
+      batchId: batch.id,
+      sellerId: 'seller_pub',
+      serialNos: ['serial_pub_1', 'serial_pub_2'],
+      createdTimestamp: new Date('2026-01-01T00:00:00.000Z')
+    });
+
+    const result = await service.publishAndActivateBatch(batch.id, 'seller_user');
+    expect(result.activated).toBe(2);
+    expect(result.total).toBe(2);
+
+    const codes = await repository.findCodesByBatchId(batch.id);
+    expect(codes.map((code) => code.status)).toEqual([QrStatus.ACTIVATED, QrStatus.ACTIVATED]);
+
+    // Lần quét đầu tiên: ACTIVATED -> GENUINE
+    const verify = await service.verifyQrCodeDetailed(codes[0].publicCode);
+    expect(verify.response.result).toBe('GENUINE');
+
+    // Idempotent: gọi lại không lỗi, vẫn báo đã kích hoạt
+    const again = await service.publishAndActivateBatch(batch.id, 'seller_user');
+    expect(again.activated).toBe(2);
+  });
 });

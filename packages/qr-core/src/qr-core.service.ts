@@ -156,6 +156,59 @@ export class QrCoreService {
     });
   }
 
+  /**
+   * Phát hành & kích hoạt cả lô tem trong 1 thao tác cho seller: đưa từng mã đi tuần tự
+   * CREATED -> PENDING_PRINT -> PRINTED -> ACTIVATED (vòng đời không cho nhảy thẳng).
+   * Idempotent: mã đã ACTIVATED/GENUINE bỏ qua; mã ngoài luồng (VOIDED/EXPIRED/LOCKED…) giữ nguyên.
+   * Sau khi kích hoạt, lần quét verify đầu tiên sẽ chuyển ACTIVATED -> GENUINE ("Chính hãng").
+   */
+  async publishAndActivateBatch(
+    batchId: string,
+    actorId?: string
+  ): Promise<{ batch: QrBatchRecord; activated: number; total: number }> {
+    const batch = await this.repository.findBatchById(batchId);
+    if (!batch) {
+      throw new Error(`QR batch not found: ${batchId}`);
+    }
+
+    const path = [QrStatus.CREATED, QrStatus.PENDING_PRINT, QrStatus.PRINTED, QrStatus.ACTIVATED];
+    const codes = await this.repository.findCodesByBatchId(batchId);
+    let activated = 0;
+
+    for (const code of codes) {
+      if (code.status === QrStatus.ACTIVATED || code.status === QrStatus.GENUINE) {
+        activated += 1;
+        continue;
+      }
+      const fromIdx = path.indexOf(code.status);
+      if (fromIdx < 0) {
+        continue; // ngoài luồng kích hoạt (VOIDED/EXPIRED/LOCKED/RECALLED…) -> giữ nguyên
+      }
+      for (let i = fromIdx + 1; i < path.length; i += 1) {
+        await this.transition(code.publicCode, path[i], 'QR batch published & activated by seller', actorId);
+      }
+      activated += 1;
+    }
+
+    const updatedBatch =
+      batch.status === PrintBatchStatus.PRINTED
+        ? batch
+        : await this.repository.updateBatchStatus({ batchId, status: PrintBatchStatus.PRINTED });
+
+    await this.auditLogger.append({
+      actorId,
+      action: 'QR_BATCH_ACTIVATED',
+      entityType: 'qr_batch',
+      entityId: batch.id,
+      before: { status: batch.status },
+      after: { status: updatedBatch.status, qrStatus: QrStatus.ACTIVATED },
+      reason: 'Seller published & activated QR batch',
+      metadata: { activated, total: codes.length }
+    });
+
+    return { batch: updatedBatch, activated, total: codes.length };
+  }
+
   async lockBatch(batchId: string, actorId?: string): Promise<QrBatchRecord> {
     return this.transitionBatch({
       batchId,

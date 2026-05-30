@@ -211,6 +211,33 @@ export class SellerQrController {
     };
   }
 
+  @Post('qr-batches/:id/activate')
+  async activateQrBatch(
+    @Param('id') id: string,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    const sellerId = this.getSellerId(user);
+    const batch = await this.qrCoreService.getBatch(id);
+
+    if (!batch || batch.sellerId !== sellerId) {
+      throw new ForbiddenException('QR batch not found or not owned by seller');
+    }
+
+    const result = await this.qrCoreService.publishAndActivateBatch(id, user.userId);
+
+    return {
+      id: result.batch.id,
+      sellerId: result.batch.sellerId,
+      productId: result.batch.productId,
+      skuId: result.batch.skuId,
+      quantity: result.batch.quantity,
+      status: result.batch.status,
+      activated: result.activated,
+      total: result.total,
+      createdAt: result.batch.createdAt.toISOString(),
+    };
+  }
+
   @Get('qr-batches/:id/print-file')
   async getQrBatchPrintFile(
     @Param('id') id: string,
