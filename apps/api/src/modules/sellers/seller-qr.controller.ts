@@ -11,6 +11,7 @@ import {
   Put,
   Query,
 } from '@nestjs/common';
+import * as QRCode from 'qrcode';
 import { QrCoreService } from '@ivs/qr-core';
 import { CurrentUser, Roles } from '@ivs/auth-core';
 import type { AuthenticatedUser } from '@ivs/auth-core';
@@ -229,7 +230,10 @@ export class SellerQrController {
       status: qr.status,
       serialNo: qr.serialNo,
     }));
-    const artifact = buildPrintArtifact(id, normalizePrintFormat(format), items);
+    const printFormat = normalizePrintFormat(format);
+    // Chỉ HTML cần render ảnh QR (SVG nội tuyến); ZPL có lệnh QR riêng của máy in.
+    const qrSvgByCode = printFormat === 'html' ? await buildQrSvgMap(items) : undefined;
+    const artifact = buildPrintArtifact(id, printFormat, items, qrSvgByCode);
 
     return {
       batchId: id,
@@ -521,7 +525,29 @@ function normalizePrintFormat(value: string | undefined): PrintArtifactFormat {
   throw new BadRequestException('format must be json, html, zpl, or pdf');
 }
 
-function buildPrintArtifact(batchId: string, format: PrintArtifactFormat, qrCodes: PrintQrItem[]) {
+export function verifyUrlFor(publicCode: string): string {
+  return `https://qr.acfmart.vn/verify/${encodeURIComponent(publicCode)}`;
+}
+
+export async function buildQrSvgMap(qrCodes: PrintQrItem[]): Promise<Map<string, string>> {
+  const map = new Map<string, string>();
+  for (const qr of qrCodes) {
+    const svg = await QRCode.toString(verifyUrlFor(qr.publicCode), {
+      type: 'svg',
+      margin: 0,
+      errorCorrectionLevel: 'M',
+    });
+    map.set(qr.publicCode, svg);
+  }
+  return map;
+}
+
+function buildPrintArtifact(
+  batchId: string,
+  format: PrintArtifactFormat,
+  qrCodes: PrintQrItem[],
+  qrSvgByCode?: Map<string, string>,
+) {
   if (format === 'zpl') {
     return {
       format,
@@ -536,7 +562,7 @@ function buildPrintArtifact(batchId: string, format: PrintArtifactFormat, qrCode
       format,
       contentType: 'text/html; charset=utf-8',
       fileName: `ivs-qr-batch-${batchId}.html`,
-      content: buildHtmlLabels(batchId, qrCodes),
+      content: buildHtmlLabels(batchId, qrCodes, qrSvgByCode),
     };
   }
 
@@ -566,15 +592,16 @@ function buildZpl(batchId: string, qrCodes: PrintQrItem[]): string {
     .join('\n');
 }
 
-function buildHtmlLabels(batchId: string, qrCodes: PrintQrItem[]): string {
+export function buildHtmlLabels(batchId: string, qrCodes: PrintQrItem[], qrSvgByCode?: Map<string, string>): string {
   const labels = qrCodes
     .map((qr) => {
-      const verifyUrl = `https://qr.acfmart.vn/verify/${encodeURIComponent(qr.publicCode)}`;
-      return `<article class="label"><div class="brand">QRVerified by IVS</div><div class="serial">Serial: ${escapeHtml(qr.serialNo)}</div><div class="url">${escapeHtml(verifyUrl)}</div><div class="code">${escapeHtml(qr.publicCode)}</div></article>`;
+      const verifyUrl = verifyUrlFor(qr.publicCode);
+      const qrSvg = qrSvgByCode?.get(qr.publicCode) ?? '';
+      return `<article class="label"><div class="qr">${qrSvg}</div><div class="info"><div class="brand">QRVerified by IVS</div><div class="serial">Serial: ${escapeHtml(qr.serialNo)}</div><div class="url">${escapeHtml(verifyUrl)}</div><div class="code">${escapeHtml(qr.publicCode)}</div></div></article>`;
     })
     .join('');
 
-  return `<!doctype html><html><head><meta charset="utf-8"><title>IVS QR Batch ${escapeHtml(batchId)}</title><style>@page{size:50mm 30mm;margin:0}body{margin:0;font-family:Arial,sans-serif}.sheet{display:flex;flex-wrap:wrap}.label{box-sizing:border-box;width:50mm;height:30mm;padding:3mm;border:1px dashed #999;display:flex;flex-direction:column;gap:1.5mm;break-inside:avoid}.brand{font-size:9px;font-weight:700}.serial{font-size:8px;font-weight:700}.url{font-size:7px;line-height:1.25;overflow-wrap:anywhere}.code{font-size:6px;color:#444;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}</style></head><body><main class="sheet">${labels}</main></body></html>`;
+  return `<!doctype html><html><head><meta charset="utf-8"><title>IVS QR Batch ${escapeHtml(batchId)}</title><style>@page{size:50mm 30mm;margin:0}body{margin:0;font-family:Arial,sans-serif}.sheet{display:flex;flex-wrap:wrap}.label{box-sizing:border-box;width:50mm;height:30mm;padding:2mm;border:1px dashed #999;display:flex;align-items:center;gap:2mm;break-inside:avoid}.qr{flex:0 0 auto;width:24mm;height:24mm}.qr svg{width:100%;height:100%;display:block}.info{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:0.8mm}.brand{font-size:9px;font-weight:700}.serial{font-size:8px;font-weight:700}.url{font-size:6.5px;line-height:1.2;overflow-wrap:anywhere}.code{font-size:6px;color:#444;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}</style></head><body><main class="sheet">${labels}</main></body></html>`;
 }
 
 function escapeHtml(value: string): string {
