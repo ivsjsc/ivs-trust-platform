@@ -108,7 +108,10 @@ function validateFirebaseAdminConfig(env: NodeJS.ProcessEnv, result: StartupEnvV
   const hasClientEmail = hasText(env.FIREBASE_CLIENT_EMAIL);
   const hasPrivateKey = hasText(env.FIREBASE_PRIVATE_KEY);
   const hasProjectId = hasText(env.FIREBASE_PROJECT_ID) || hasText(env.GOOGLE_CLOUD_PROJECT);
-  const hasIndividualCredentialPart = hasClientEmail || hasPrivateKey || hasProjectId;
+  // Chỉ coi là "individual credentials" (cert mode) khi có clientEmail/privateKey.
+  // FIREBASE_PROJECT_ID đứng một mình là cấu hình Application Default Credentials hợp lệ
+  // (Cloud Run dùng service account mặc định) — provider sẽ tự initializeApp().
+  const hasIndividualCredentialPart = hasClientEmail || hasPrivateKey;
 
   if (hasServiceAccountJson) {
     validateFirebaseServiceAccountJson(env.FIREBASE_SERVICE_ACCOUNT_JSON, result);

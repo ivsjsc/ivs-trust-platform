@@ -1,4 +1,4 @@
-import { BadRequestException, Inject, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Inject, Injectable, NotFoundException } from '@nestjs/common';
 import type { AuditLogger } from '@ivs/audit-core';
 import { QrCoreService } from '@ivs/qr-core';
 import { ProductStatus, QrBatchRequestStatus } from '@ivs/shared-types';
@@ -57,6 +57,114 @@ export class ProductsService {
     });
 
     return this.getProductForSeller({ ownerUserId: input.ownerUserId, sellerId: seller.id, productId: product.id });
+  }
+
+  /**
+   * Đăng ký/cập nhật một sản phẩm catalog (vd Firestore acfmart) đã được duyệt sang
+   * trust-platform với ID TƯỜNG MINH = id catalog, để cấp phép tạo tem QR. Idempotent (upsert theo id).
+   */
+  async upsertExternalProduct(input: {
+    sellerId: string;
+    productId: string;
+    name: string;
+    brand?: string;
+    category?: string;
+    publicRef?: string;
+    actorId: string;
+  }) {
+    const productId = (input.productId ?? '').trim();
+    if (!productId) {
+      throw new BadRequestException('productId is required');
+    }
+    const name = (input.name ?? '').trim();
+    if (!name) {
+      throw new BadRequestException('name is required');
+    }
+
+    const seller = await this.prisma.seller.findUnique({ where: { id: input.sellerId } });
+    if (!seller) {
+      throw new NotFoundException('Seller profile not found');
+    }
+
+    const existing = await this.prisma.product.findUnique({ where: { id: productId } });
+    if (existing && existing.sellerId !== input.sellerId) {
+      throw new ForbiddenException('Product belongs to a different seller');
+    }
+
+    const product = await this.prisma.product.upsert({
+      where: { id: productId },
+      create: {
+        id: productId,
+        sellerId: input.sellerId,
+        code: productId,
+        name,
+        brand: input.brand,
+        category: input.category,
+        publicRef: input.publicRef ?? productId,
+        status: ProductStatus.APPROVED as any
+      },
+      update: {
+        name,
+        brand: input.brand,
+        category: input.category,
+        publicRef: input.publicRef ?? undefined,
+        status: ProductStatus.APPROVED as any
+      }
+    });
+
+    await this.auditLogger.append({
+      actorId: input.actorId,
+      action: existing ? 'PRODUCT_CATALOG_SYNC_UPDATE' : 'PRODUCT_CATALOG_SYNC_CREATE',
+      entityType: 'product',
+      entityId: product.id,
+      after: { status: product.status, name: product.name, brand: product.brand, sellerId: product.sellerId }
+    });
+
+    return this.getProductResponse(product.id);
+  }
+
+  /**
+   * Đồng bộ sản phẩm catalog theo firebaseUid của chủ shop (dùng cho luồng server-to-server,
+   * vd Cloud Function on-approval). Resolve seller ACTIVE từ firebaseUid rồi upsert.
+   */
+  async syncCatalogProduct(input: {
+    firebaseUid: string;
+    productId: string;
+    name: string;
+    brand?: string;
+    category?: string;
+    publicRef?: string;
+    actorId?: string;
+  }) {
+    const firebaseUid = (input.firebaseUid ?? '').trim();
+    if (!firebaseUid) {
+      throw new BadRequestException('firebaseUid is required');
+    }
+
+    const user = await this.prisma.user.findFirst({
+      where: { OR: [{ firebaseUid }, { id: firebaseUid }] }
+    });
+    if (!user) {
+      throw new NotFoundException('User not found for firebaseUid');
+    }
+
+    const seller = await this.prisma.seller.findFirst({
+      where: { ownerUserId: user.id, status: 'ACTIVE' },
+      orderBy: { createdAt: 'desc' }
+    });
+    if (!seller) {
+      throw new NotFoundException('No active seller profile for firebaseUid');
+    }
+
+    return this.upsertExternalProduct({
+      sellerId: seller.id,
+      productId: input.productId,
+      name: input.name,
+      brand: input.brand,
+      category: input.category,
+      publicRef: input.publicRef,
+      actorId: input.actorId ?? `system:catalog-sync:${firebaseUid}`
+    });
   }
 
   async listSellerProducts(input: { ownerUserId: string; sellerId?: string }) {

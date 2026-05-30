@@ -8,12 +8,14 @@ import {
   Param,
   Patch,
   Post,
+  Put,
   Query,
 } from '@nestjs/common';
 import { QrCoreService } from '@ivs/qr-core';
 import { CurrentUser, Roles } from '@ivs/auth-core';
 import type { AuthenticatedUser } from '@ivs/auth-core';
 import { PrismaService } from '../../infrastructure/prisma/prisma.service';
+import { ProductsService } from '../products/products.service';
 import { QR_CORE_SERVICE } from '../qr-core/qr-core.tokens';
 
 @Controller('/v1/sellers/me')
@@ -22,6 +24,7 @@ export class SellerQrController {
   constructor(
     @Inject(QR_CORE_SERVICE) private readonly qrCoreService: QrCoreService,
     private readonly prisma: PrismaService,
+    private readonly productsService: ProductsService,
   ) {}
 
   private getSellerId(user: AuthenticatedUser): string {
@@ -29,6 +32,25 @@ export class SellerQrController {
       throw new ForbiddenException('No seller profile linked to this user');
     }
     return user.sellerId;
+  }
+
+  @Put('products/:productId')
+  async upsertSellerProduct(
+    @Param('productId') productId: string,
+    @CurrentUser() user: AuthenticatedUser,
+    @Body()
+    body: { name: string; brand?: string; category?: string; publicRef?: string },
+  ) {
+    const sellerId = this.getSellerId(user);
+    return this.productsService.upsertExternalProduct({
+      sellerId,
+      productId,
+      name: body.name,
+      brand: body.brand,
+      category: body.category,
+      publicRef: body.publicRef,
+      actorId: user.userId,
+    });
   }
 
   @Get('dashboard')
@@ -99,19 +121,59 @@ export class SellerQrController {
   ) {
     const sellerId = this.getSellerId(user);
 
+    const quantity = Number(body.quantity);
+    if (!Number.isInteger(quantity) || quantity <= 0 || quantity > 10000) {
+      throw new BadRequestException('quantity must be an integer between 1 and 10000');
+    }
+
     const product = await this.prisma.product.findFirst({
       where: { id: body.productId, sellerId },
     });
     if (!product) {
-      throw new ForbiddenException('Product not found or not owned by seller');
+      // Sản phẩm chưa được đồng bộ sang trust-platform (mới duyệt, Cloud Function chưa kịp chạy).
+      // Frontend bắt mã PRODUCT_NOT_SYNCED để tự đồng bộ rồi thử lại.
+      throw new BadRequestException({
+        code: 'PRODUCT_NOT_SYNCED',
+        message: 'Product not found or not owned by seller',
+      });
     }
+
+    const seller = await this.prisma.seller.findUnique({ where: { id: sellerId } });
 
     const batch = await this.qrCoreService.createQrBatch({
       sellerId,
       productId: body.productId,
       skuId: body.skuId,
-      quantity: body.quantity,
+      quantity,
       actorId: user.userId,
+    });
+
+    // Sinh mã QR cho batch để file in có nội dung và verify hiển thị được thông tin sản phẩm.
+    const serialNos = Array.from(
+      { length: quantity },
+      (_, index) => `${batch.id}-${String(index + 1).padStart(6, '0')}`,
+    );
+    await this.qrCoreService.generateQrCodesForBatch({
+      batchRecordId: batch.id,
+      productId: body.productId,
+      skuId: body.skuId ?? body.productId,
+      batchId: batch.id,
+      sellerId,
+      serialNos,
+      productSummary: {
+        productId: body.productId,
+        skuId: body.skuId ?? body.productId,
+        batchId: batch.id,
+        name: product.name,
+        brand: product.brand ?? undefined,
+        publicRef: product.publicRef ?? undefined,
+      },
+      sellerSummary: {
+        sellerId,
+        displayName: seller?.displayName ?? product.name,
+        verified: true,
+        publicRef: seller?.code,
+      },
     });
 
     return {

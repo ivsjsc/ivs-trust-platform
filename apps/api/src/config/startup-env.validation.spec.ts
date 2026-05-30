@@ -35,6 +35,25 @@ describe('startup env validation', () => {
     expect(result.errors).toContain('QR_HMAC_ACTIVE_KID must match a key id present in QR_HMAC_KEYS.');
   });
 
+  it('accepts FIREBASE_PROJECT_ID alone as Application Default Credentials (no cert fields required)', () => {
+    const result = collectStartupEnvProblems({
+      ...baseEnv,
+      FIREBASE_PROJECT_ID: 'ecommerce-acf'
+    });
+
+    expect(result.errors).toEqual([]);
+  });
+
+  it('requires cert fields only when client email or private key is provided', () => {
+    const result = collectStartupEnvProblems({
+      ...baseEnv,
+      FIREBASE_PROJECT_ID: 'ecommerce-acf',
+      FIREBASE_CLIENT_EMAIL: 'svc@ecommerce-acf.iam.gserviceaccount.com'
+    });
+
+    expect(result.errors).toContain('FIREBASE_PRIVATE_KEY is required when using individual Firebase Admin credentials.');
+  });
+
   it('requires DATABASE_URL unless Prisma startup connect is skipped', () => {
     const missingDatabaseUrl = collectStartupEnvProblems({
       ...baseEnv,

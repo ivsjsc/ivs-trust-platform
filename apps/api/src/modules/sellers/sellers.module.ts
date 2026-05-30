@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { AdminGuard } from '../admin/admin.guard';
+import { ProductsModule } from '../products/products.module';
 import { QrCoreModule } from '../qr-core/qr-core.module';
 import { AdminSellerKycController } from './admin-seller-kyc.controller';
 import { EKYC_PROVIDER, MockEKycProvider } from './ekyc.provider';
@@ -8,7 +9,7 @@ import { SellersController } from './sellers.controller';
 import { SellersService } from './sellers.service';
 
 @Module({
-  imports: [QrCoreModule],
+  imports: [QrCoreModule, ProductsModule],
   controllers: [SellersController, AdminSellerKycController, SellerQrController],
   providers: [
     SellersService,
