@@ -100,15 +100,27 @@ export class SellerQrController {
       this.prisma.qrBatch.count({ where: { sellerId } }),
     ]);
 
+    const productIds = [...new Set(data.map((b) => b.productId))];
+    const products = await this.prisma.product.findMany({
+      where: { id: { in: productIds } },
+      select: { id: true, name: true, brand: true },
+    });
+    const productMap = new Map(products.map((p) => [p.id, p]));
+
     return {
-      data: data.map((b) => ({
-        id: b.id,
-        productId: b.productId,
-        skuId: b.skuId,
-        quantity: b.quantity,
-        status: b.status,
-        createdAt: b.createdAt.toISOString(),
-      })),
+      data: data.map((b) => {
+        const product = productMap.get(b.productId);
+        return {
+          id: b.id,
+          productId: b.productId,
+          productName: product?.name ?? b.productId,
+          productBrand: product?.brand ?? null,
+          skuId: b.skuId,
+          quantity: b.quantity,
+          status: b.status,
+          createdAt: b.createdAt.toISOString(),
+        };
+      }),
       total,
       page: Number(page) || 1,
       limit: take,
@@ -200,10 +212,17 @@ export class SellerQrController {
       throw new ForbiddenException('QR batch not found or not owned by seller');
     }
 
+    const product = await this.prisma.product.findUnique({
+      where: { id: batch.productId },
+      select: { name: true, brand: true },
+    });
+
     return {
       id: batch.id,
       sellerId: batch.sellerId,
       productId: batch.productId,
+      productName: product?.name ?? batch.productId,
+      productBrand: product?.brand ?? null,
       skuId: batch.skuId,
       quantity: batch.quantity,
       status: batch.status,
