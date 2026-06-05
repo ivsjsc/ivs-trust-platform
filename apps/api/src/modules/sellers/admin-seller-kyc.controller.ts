@@ -1,4 +1,4 @@
-import { Body, Controller, Param, Post, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Param, Post, Req, UseGuards } from '@nestjs/common';
 import { KycStatus } from '@ivs/shared-types';
 import type { Request } from 'express';
 import { AdminGuard } from '../admin/admin.guard';
@@ -51,6 +51,14 @@ export class AdminSellerKycController {
       toStatus: KycStatus.SUSPENDED,
       decision: 'SUSPEND',
       reason: body.reason
+    });
+  }
+
+  @Get('sellers/:sellerId')
+  async getSellerKyc(@Param('sellerId') sellerId: string, @Req() request: Request) {
+    return this.sellersService.adminGetSellerKyc({
+      sellerId,
+      actorId: getAdminActorId(request)
     });
   }
 }

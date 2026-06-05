@@ -31,8 +31,40 @@ Firebase Admin must use one of these options:
 - `RATE_LIMIT_WINDOW_SECONDS`, `RATE_LIMIT_MAX_REQUESTS`, `RATE_LIMIT_VERIFY_WINDOW_SECONDS`, `RATE_LIMIT_VERIFY_MAX_REQUESTS`: optional positive integers.
 - `SCAN_FREQUENCY_WINDOW_SECONDS`, `SCAN_FREQUENCY_MAX_SCANS`, `ANTI_CLONE_WINDOW_SECONDS`, `ANTI_CLONE_MAX_SCANS_PER_WINDOW`: optional positive integers.
 - `JWT_ACCESS_SECRET` and `JWT_REFRESH_SECRET`: present in `.env.example`, but the current API startup path does not read them. Do not treat them as fixing this Cloud Run startup failure unless JWT auth code is added.
+- `VNPT_EKYC_ENABLED=false`: default for environments that do not have VNPT credentials provisioned.
 
 Do not set `ALLOW_INSECURE_AUTH_HEADERS=true` in production.
+
+## VNPT eKYC Env Vars
+
+Set these only server-side. Never expose them to frontend builds or public config.
+
+Required when `VNPT_EKYC_ENABLED=true`:
+
+- `VNPT_EKYC_ENABLED=true`
+- `VNPT_EKYC_AUTH_MODE=TOKEN_LEVEL_1`: use VNPT dashboard token-level credentials.
+- `VNPT_EKYC_API_BASE_URL`: VNPT eKYC API base URL.
+- `VNPT_EKYC_TOKEN_ID`: VNPT dashboard Token id. `VNPT_EKYC_CLIENT_ID` is accepted only as a backward-compatible alias.
+- `VNPT_EKYC_TOKEN_KEY`: VNPT dashboard Token key. `VNPT_EKYC_CLIENT_SECRET` is accepted only as a backward-compatible alias. Use Secret Manager in production.
+- `VNPT_EKYC_CALLBACK_URL`: public API callback URL, for example `https://api.acfmart.vn/v1/webhooks/vnpt/ekyc`.
+- `VNPT_EKYC_RETURN_URL`: frontend return URL after VNPT session completion.
+- `VNPT_EKYC_WEBHOOK_SECRET`: HMAC secret for `x-vnpt-signature`/`x-signature`. Use Secret Manager in production.
+
+Optional:
+
+- `VNPT_EKYC_PUBLIC_KEY_CA`: VNPT Public key CA, if a future verification flow needs it. Store server-side only.
+- `VNPT_EKYC_ACCESS_TOKEN`: do not set in production token-level mode. VNPT access tokens expire after 8 hours and the backend acquires them from Token id + Token key.
+- `VNPT_EKYC_AUTH_MODE=STATIC_ACCESS_TOKEN_TEST`: non-production test mode only. Requires `VNPT_EKYC_ACCESS_TOKEN` and is rejected in production.
+
+PowerShell example with placeholders only:
+
+```powershell
+gcloud run services update ivs-trust-api `
+  --project ecommerce-acf `
+  --region asia-southeast1 `
+  --update-env-vars '^#^VNPT_EKYC_ENABLED=true#VNPT_EKYC_AUTH_MODE=TOKEN_LEVEL_1#VNPT_EKYC_API_BASE_URL=https://VNPT_BASE_URL#VNPT_EKYC_TOKEN_ID=REPLACE_TOKEN_ID#VNPT_EKYC_CALLBACK_URL=https://api.acfmart.vn/v1/webhooks/vnpt/ekyc#VNPT_EKYC_RETURN_URL=https://acfmart.vn/seller/kyc/return' `
+  --update-secrets VNPT_EKYC_TOKEN_KEY=ivs-vnpt-ekyc-token-key:latest,VNPT_EKYC_WEBHOOK_SECRET=ivs-vnpt-ekyc-webhook-secret:latest
+```
 
 ## Set Required Env Vars
 

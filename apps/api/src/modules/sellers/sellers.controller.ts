@@ -50,4 +50,20 @@ export class SellersController {
       sellerId: getOptionalSellerId(request)
     });
   }
+
+  @Post('me/kyc/vnpt/session')
+  async createVnptKycSession(@Req() request: Request) {
+    return this.sellersService.createVnptKycSession({
+      ownerUserId: getActorId(request),
+      sellerId: getOptionalSellerId(request)
+    });
+  }
+
+  @Get('me/kyc/status')
+  async getKycStatus(@Req() request: Request) {
+    return this.sellersService.getKycStatus({
+      ownerUserId: getActorId(request),
+      sellerId: getOptionalSellerId(request)
+    });
+  }
 }

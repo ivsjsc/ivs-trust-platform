@@ -86,12 +86,67 @@ Admin responses do not include QR token, signature, product hash, or HMAC key id
 - `PATCH /v1/sellers/me/profile`
 - `POST /v1/sellers/me/kyc/submit`
 - `GET /v1/sellers/me/kyc`
+- `POST /v1/sellers/me/kyc/vnpt/session`
+- `GET /v1/sellers/me/kyc/status`
 - `POST /v1/admin/seller-kyc/:caseId/approve`
 - `POST /v1/admin/seller-kyc/:caseId/reject`
 - `POST /v1/admin/seller-kyc/:caseId/request-more-info`
 - `POST /v1/admin/seller-kyc/:caseId/suspend`
+- `GET /v1/admin/seller-kyc/sellers/:sellerId`
 
-KYC uses document metadata only. Mock eKYC provider output is redacted and no raw biometric data is stored.
+KYC uses document metadata only. When `VNPT_EKYC_ENABLED=false`, the backend uses `MockEKycProvider` for the legacy submit flow. When `VNPT_EKYC_ENABLED=true`, `POST /v1/sellers/me/kyc/vnpt/session` creates a VNPT session server-side by calling `VNPT_EKYC_API_BASE_URL`.
+
+VNPT auth config:
+
+- Primary production mode is `VNPT_EKYC_AUTH_MODE=TOKEN_LEVEL_1`.
+- `VNPT_EKYC_TOKEN_ID` and `VNPT_EKYC_TOKEN_KEY` come from VNPT Token management.
+- `VNPT_EKYC_CLIENT_ID` and `VNPT_EKYC_CLIENT_SECRET` remain backward-compatible aliases for Token id and Token key.
+- `VNPT_EKYC_ACCESS_TOKEN` is not permanent config; access tokens expire after 8 hours and the backend acquires/refreshes them using Token id + Token key.
+- `VNPT_EKYC_AUTH_MODE=STATIC_ACCESS_TOKEN_TEST` is non-production test mode only.
+- `VNPT_EKYC_PUBLIC_KEY_CA`, Token key, access token, and webhook secret are server-side only.
+
+VNPT session response:
+
+```json
+{
+  "provider": "vnpt",
+  "sessionId": "vnpt-session-id",
+  "sessionUrl": "https://vnpt.example/session",
+  "expiresAt": "2026-06-05T10:00:00.000Z",
+  "status": "AUTO_CHECKING"
+}
+```
+
+Seller KYC status response:
+
+```json
+{
+  "sellerId": "seller-id",
+  "status": "AUTO_CHECKING",
+  "submittedAt": "2026-06-05T09:00:00.000Z",
+  "reviewedAt": null,
+  "provider": "vnpt",
+  "providerStatus": "PENDING",
+  "sessionStatus": "SESSION_CREATED",
+  "lastTechnicalErrorAt": null,
+  "needMoreInfoReason": null
+}
+```
+
+Seller-facing KYC responses must not include VNPT Token id, Token key, access token, Public key CA, webhook secret, raw provider response, document storage keys, checksums, `providerReference`, or `riskScore`. A seller can only read KYC for their own seller profile. OWNER/ADMIN can read a seller KYC profile via `GET /v1/admin/seller-kyc/sellers/:sellerId`.
+
+## VNPT eKYC Webhook
+
+- `POST /v1/webhooks/vnpt/ekyc`
+
+The route is public for VNPT delivery but requires an HMAC-SHA256 signature in `x-vnpt-signature` or `x-signature` using `VNPT_EKYC_WEBHOOK_SECRET`. The backend stores an idempotency record in `webhook_events` and updates `seller_kyc_cases.metadata.vnpt` with redacted provider status.
+
+Provider result mapping:
+
+- `VERIFIED` moves an `AUTO_CHECKING` case to `MANUAL_REVIEW`; admin approval is still required.
+- `REJECTED` moves an `AUTO_CHECKING` case to `REJECTED`.
+- `NEED_MORE_INFO` moves the case to `NEED_MORE_INFO`.
+- `PENDING` and `TECHNICAL_ERROR` do not approve or reject the seller; they update provider metadata only.
 
 ## Product And Moderation API
 

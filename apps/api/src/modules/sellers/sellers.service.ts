@@ -1,11 +1,19 @@
-import { BadRequestException, Inject, Injectable, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ForbiddenException,
+  Inject,
+  Injectable,
+  NotFoundException,
+  ServiceUnavailableException
+} from '@nestjs/common';
 import type { AuditLogger } from '@ivs/audit-core';
 import { KycStatus } from '@ivs/shared-types';
+import { createHash, createHmac, timingSafeEqual } from 'crypto';
 import { PrismaService } from '../../infrastructure/prisma/prisma.service';
 import { AUDIT_LOGGER } from '../qr-core/qr-core.tokens';
 import { EKYC_PROVIDER } from './ekyc.provider';
-import type { EKycProvider } from './ekyc.provider';
-import { assertKycStatusTransition } from './kyc-lifecycle';
+import type { EKycProvider, EKycWebhookResult } from './ekyc.provider';
+import { assertKycStatusTransition, canTransitionKycStatus } from './kyc-lifecycle';
 
 interface SellerProfileInput {
   sellerType?: string;
@@ -235,6 +243,304 @@ export class SellersService {
     };
   }
 
+  async createVnptKycSession(input: { ownerUserId: string; sellerId?: string }) {
+    if (process.env.VNPT_EKYC_ENABLED !== 'true') {
+      throw new ServiceUnavailableException('VNPT eKYC is disabled');
+    }
+
+    const seller = await this.resolveSeller(input);
+    const kycCase = await this.getLatestKycCase(seller.id);
+    const currentStatus = kycCase.status as KycStatus;
+
+    if (
+      ![KycStatus.DRAFT, KycStatus.SUBMITTED, KycStatus.AUTO_CHECKING, KycStatus.NEED_MORE_INFO, KycStatus.REJECTED, KycStatus.EXPIRED].includes(
+        currentStatus
+      )
+    ) {
+      throw new BadRequestException(`VNPT eKYC session cannot be created from ${currentStatus}`);
+    }
+
+    const profile = await this.prisma.sellerProfile.findUnique({ where: { sellerId: seller.id } });
+    const session = await this.ekycProvider.createSession({
+      sellerId: seller.id,
+      kycCaseId: kycCase.id,
+      legalName: profile?.legalName ?? undefined,
+      taxCode: profile?.taxCode ?? undefined,
+      callbackUrl: requireEnv('VNPT_EKYC_CALLBACK_URL'),
+      returnUrl: requireEnv('VNPT_EKYC_RETURN_URL')
+    });
+
+    let activeCase = kycCase;
+    if ([KycStatus.DRAFT, KycStatus.NEED_MORE_INFO, KycStatus.REJECTED, KycStatus.EXPIRED].includes(currentStatus)) {
+      activeCase = await this.transitionKycCase({
+        caseId: kycCase.id,
+        fromStatus: currentStatus,
+        toStatus: KycStatus.SUBMITTED,
+        actorId: input.ownerUserId,
+        decision: 'VNPT_EKYC_SESSION_REQUESTED',
+        reason: 'Seller requested VNPT eKYC session'
+      });
+    }
+
+    if ((activeCase.status as KycStatus) === KycStatus.SUBMITTED) {
+      activeCase = await this.transitionKycCase({
+        caseId: activeCase.id,
+        fromStatus: KycStatus.SUBMITTED,
+        toStatus: KycStatus.AUTO_CHECKING,
+        actorId: input.ownerUserId,
+        decision: 'VNPT_EKYC_SESSION_CREATED',
+        reason: 'VNPT eKYC session created',
+        metadata: mergeKycMetadata(activeCase.metadata, {
+          vnpt: {
+            sessionId: session.sessionId,
+            sessionStatus: 'SESSION_CREATED',
+            sessionCreatedAt: new Date().toISOString(),
+            providerReference: session.providerReference
+          }
+        }),
+        providerReference: session.providerReference
+      });
+    } else {
+      activeCase = await this.prisma.sellerKycCase.update({
+        where: { id: activeCase.id },
+        data: {
+          providerReference: session.providerReference,
+          metadata: mergeKycMetadata(activeCase.metadata, {
+            vnpt: {
+              sessionId: session.sessionId,
+              sessionStatus: 'SESSION_CREATED',
+              sessionCreatedAt: new Date().toISOString(),
+              providerReference: session.providerReference
+            }
+          }) as any
+        }
+      });
+    }
+
+    await this.auditLogger.append({
+      actorId: input.ownerUserId,
+      action: 'VNPT_EKYC_SESSION_CREATED',
+      entityType: 'seller_kyc_case',
+      entityId: activeCase.id,
+      after: {
+        status: activeCase.status,
+        provider: session.provider,
+        providerReference: session.providerReference
+      }
+    });
+
+    return {
+      provider: session.provider,
+      sessionId: session.sessionId,
+      sessionUrl: session.sessionUrl,
+      expiresAt: session.expiresAt,
+      status: activeCase.status
+    };
+  }
+
+  async getKycStatus(input: { ownerUserId: string; sellerId?: string }) {
+    const seller = await this.resolveSeller(input);
+    const kycCase = await this.getLatestKycCase(seller.id);
+    const metadata = asRecord(kycCase.metadata);
+    const vnpt = asRecord(metadata.vnpt);
+
+    return {
+      sellerId: seller.id,
+      status: kycCase.status,
+      submittedAt: kycCase.submittedAt,
+      reviewedAt: kycCase.reviewedAt,
+      provider: vnpt.sessionId ? 'vnpt' : undefined,
+      providerStatus: typeof vnpt.providerStatus === 'string' ? vnpt.providerStatus : undefined,
+      sessionStatus: typeof vnpt.sessionStatus === 'string' ? vnpt.sessionStatus : undefined,
+      lastTechnicalErrorAt: typeof vnpt.lastTechnicalErrorAt === 'string' ? vnpt.lastTechnicalErrorAt : undefined,
+      needMoreInfoReason: kycCase.status === KycStatus.NEED_MORE_INFO ? kycCase.decisionNote : undefined
+    };
+  }
+
+  async adminGetSellerKyc(input: { sellerId: string; actorId: string }) {
+    const seller = await this.prisma.seller.findUnique({ where: { id: input.sellerId } });
+    if (!seller) {
+      throw new NotFoundException('Seller not found');
+    }
+
+    const profile = await this.prisma.sellerProfile.findUnique({ where: { sellerId: seller.id } });
+    const kycCase = await this.getLatestKycCase(seller.id);
+    const documents = await this.prisma.sellerDocument.findMany({ where: { sellerId: seller.id, kycCaseId: kycCase.id } });
+
+    await this.auditLogger.append({
+      actorId: input.actorId,
+      action: 'ADMIN_SELLER_KYC_ACCESSED',
+      entityType: 'seller_kyc_case',
+      entityId: kycCase.id
+    });
+
+    return {
+      seller: {
+        id: seller.id,
+        code: seller.code,
+        displayName: seller.displayName,
+        ownerUserId: seller.ownerUserId,
+        status: seller.status
+      },
+      profile,
+      kycCase: {
+        id: kycCase.id,
+        sellerId: kycCase.sellerId,
+        status: kycCase.status,
+        submittedAt: kycCase.submittedAt,
+        reviewedAt: kycCase.reviewedAt,
+        reviewerId: kycCase.reviewerId,
+        decisionNote: kycCase.decisionNote,
+        providerReference: kycCase.providerReference,
+        riskScore: kycCase.riskScore,
+        metadata: redactKycMetadata(kycCase.metadata)
+      },
+      documents: documents.map((document) => ({
+        id: document.id,
+        documentType: document.documentType,
+        storageKey: document.storageKey,
+        checksum: document.checksum,
+        status: document.status,
+        metadata: document.metadata,
+        createdAt: document.createdAt
+      }))
+    };
+  }
+
+  async handleVnptWebhook(input: { payload: unknown; payloadText: string; signature?: string }) {
+    if (process.env.VNPT_EKYC_ENABLED !== 'true') {
+      throw new ServiceUnavailableException('VNPT eKYC is disabled');
+    }
+
+    assertValidVnptWebhookSignature(input.payloadText, input.signature);
+
+    const result = this.ekycProvider.parseWebhook(input.payload);
+    const eventId = result.eventId ?? createHash('sha256').update(input.payloadText, 'utf8').digest('hex');
+    const payloadHash = createHash('sha256').update(input.payloadText, 'utf8').digest('hex');
+
+    await this.prisma.webhookEvent.upsert({
+      where: {
+        provider_eventId: {
+          provider: 'vnpt-ekyc',
+          eventId
+        }
+      },
+      create: {
+        provider: 'vnpt-ekyc',
+        eventType: 'ekyc.result',
+        eventId,
+        payloadHash,
+        status: 'RECEIVED',
+        metadata: {
+          providerReference: result.providerReference,
+          sessionId: result.sessionId,
+          status: result.status
+        } as any
+      },
+      update: {
+        payloadHash,
+        status: 'RECEIVED',
+        metadata: {
+          providerReference: result.providerReference,
+          sessionId: result.sessionId,
+          status: result.status
+        } as any
+      }
+    });
+
+    const kycCase = await this.findKycCaseForVnptResult(result);
+    if (!kycCase) {
+      await this.prisma.webhookEvent.update({
+        where: {
+          provider_eventId: {
+            provider: 'vnpt-ekyc',
+            eventId
+          }
+        },
+        data: {
+          status: 'IGNORED',
+          processedAt: new Date(),
+          metadata: {
+            providerReference: result.providerReference,
+            sessionId: result.sessionId,
+            status: result.status,
+            reason: 'KYC case not found'
+          } as any
+        }
+      });
+      throw new NotFoundException('KYC case not found for VNPT webhook');
+    }
+
+    const nextStatus = getKycStatusFromVnptResult(result.status);
+    const metadata = mergeKycMetadata(kycCase.metadata, {
+      vnpt: {
+        sessionId: result.sessionId,
+        providerReference: result.providerReference,
+        providerStatus: result.status,
+        reason: result.reason,
+        checks: result.checks,
+        lastWebhookAt: new Date().toISOString(),
+        lastTechnicalErrorAt: result.status === 'TECHNICAL_ERROR' ? new Date().toISOString() : undefined
+      }
+    });
+
+    let updated = kycCase;
+    if (nextStatus && canTransitionKycStatus(kycCase.status as KycStatus, nextStatus)) {
+      updated = await this.transitionKycCase({
+        caseId: kycCase.id,
+        fromStatus: kycCase.status as KycStatus,
+        toStatus: nextStatus,
+        actorId: 'system:vnpt-ekyc',
+        decision: `VNPT_EKYC_${result.status}`,
+        reason: result.reason,
+        metadata,
+        providerReference: result.providerReference,
+        riskScore: result.riskScore
+      });
+    } else {
+      updated = await this.prisma.sellerKycCase.update({
+        where: { id: kycCase.id },
+        data: {
+          providerReference: result.providerReference ?? kycCase.providerReference,
+          riskScore: result.riskScore ?? kycCase.riskScore,
+          metadata: metadata as any
+        }
+      });
+    }
+
+    await this.prisma.webhookEvent.update({
+      where: {
+        provider_eventId: {
+          provider: 'vnpt-ekyc',
+          eventId
+        }
+      },
+      data: {
+        status: 'PROCESSED',
+        processedAt: new Date()
+      }
+    });
+
+    await this.auditLogger.append({
+      actorId: 'system:vnpt-ekyc',
+      action: 'VNPT_EKYC_WEBHOOK_PROCESSED',
+      entityType: 'seller_kyc_case',
+      entityId: updated.id,
+      after: {
+        status: updated.status,
+        providerStatus: result.status,
+        providerReference: result.providerReference
+      }
+    });
+
+    return {
+      processed: true,
+      kycCaseId: updated.id,
+      status: updated.status,
+      providerStatus: result.status
+    };
+  }
+
   async adminDecision(input: {
     caseId: string;
     actorId: string;
@@ -345,6 +651,31 @@ export class SellersService {
     return kycCase;
   }
 
+  private async findKycCaseForVnptResult(result: EKycWebhookResult) {
+    const providerReferences = [result.providerReference, result.sessionId].filter(
+      (value): value is string => typeof value === 'string' && value.length > 0
+    );
+
+    if (providerReferences.length > 0) {
+      const kycCase = await this.prisma.sellerKycCase.findFirst({
+        where: { providerReference: { in: providerReferences } },
+        orderBy: { createdAt: 'desc' }
+      });
+      if (kycCase) {
+        return kycCase;
+      }
+    }
+
+    if (result.sellerId) {
+      return this.prisma.sellerKycCase.findFirst({
+        where: { sellerId: result.sellerId },
+        orderBy: { createdAt: 'desc' }
+      });
+    }
+
+    return null;
+  }
+
   private async getSellerByIdForResponse(sellerId: string) {
     const seller = await this.prisma.seller.findUnique({ where: { id: sellerId } });
     const profile = await this.prisma.sellerProfile.findUnique({ where: { sellerId } });
@@ -394,4 +725,106 @@ function maskTaxCode(taxCode: string | null): string | null {
   }
 
   return taxCode.length <= 4 ? '***' : `***${taxCode.slice(-4)}`;
+}
+
+function requireEnv(name: string): string {
+  const value = process.env[name];
+  if (!value) {
+    throw new ServiceUnavailableException(`${name} is required`);
+  }
+
+  return value;
+}
+
+function asRecord(value: unknown): Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+}
+
+function mergeKycMetadata(existing: unknown, patch: Record<string, unknown>) {
+  const current = asRecord(existing);
+  const next = { ...current };
+
+  for (const [key, value] of Object.entries(patch)) {
+    next[key] = mergeRecord(asRecord(current[key]), asRecord(value));
+  }
+
+  return stripUndefined(next);
+}
+
+function mergeRecord(left: Record<string, unknown>, right: Record<string, unknown>) {
+  return stripUndefined({ ...left, ...right });
+}
+
+function stripUndefined(value: Record<string, unknown>) {
+  return Object.fromEntries(Object.entries(value).filter(([, entryValue]) => entryValue !== undefined));
+}
+
+function redactKycMetadata(metadata: unknown) {
+  const current = asRecord(metadata);
+  return stripSecrets(current);
+}
+
+function stripSecrets(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    return value.map(stripSecrets);
+  }
+  if (typeof value !== 'object' || value === null) {
+    return value;
+  }
+
+  return Object.fromEntries(
+    Object.entries(value as Record<string, unknown>)
+      .filter(([key]) => !isSecretMetadataKey(key))
+      .map(([key, entryValue]) => [key, stripSecrets(entryValue)])
+  );
+}
+
+function isSecretMetadataKey(key: string): boolean {
+  const normalized = key.toLowerCase().replace(/[^a-z0-9]/g, '');
+  return (
+    normalized.includes('secret') ||
+    normalized.includes('tokenkey') ||
+    normalized.includes('accesstoken') ||
+    normalized.includes('authorization') ||
+    normalized.includes('publickeyca')
+  );
+}
+
+function getKycStatusFromVnptResult(status: EKycWebhookResult['status']): KycStatus | undefined {
+  if (status === 'VERIFIED') {
+    return KycStatus.MANUAL_REVIEW;
+  }
+  if (status === 'REJECTED') {
+    return KycStatus.REJECTED;
+  }
+  if (status === 'NEED_MORE_INFO') {
+    return KycStatus.NEED_MORE_INFO;
+  }
+
+  return undefined;
+}
+
+function assertValidVnptWebhookSignature(payloadText: string, signature: string | undefined): void {
+  const secret = process.env.VNPT_EKYC_WEBHOOK_SECRET;
+  if (!secret) {
+    throw new ServiceUnavailableException('VNPT_EKYC_WEBHOOK_SECRET is required');
+  }
+
+  const expectedHex = createHmacDigest(payloadText, secret, 'hex');
+  const expectedBase64 = createHmacDigest(payloadText, secret, 'base64');
+  const normalizedSignature = (signature ?? '').replace(/^sha256=/i, '').trim();
+
+  if (!normalizedSignature || (!safeCompare(normalizedSignature, expectedHex) && !safeCompare(normalizedSignature, expectedBase64))) {
+    throw new ForbiddenException('Invalid VNPT eKYC webhook signature');
+  }
+}
+
+function createHmacDigest(payloadText: string, secret: string, encoding: 'hex' | 'base64') {
+  return createHmac('sha256', secret).update(payloadText, 'utf8').digest(encoding);
+}
+
+function safeCompare(left: string, right: string): boolean {
+  const leftBuffer = Buffer.from(left);
+  const rightBuffer = Buffer.from(right);
+  return leftBuffer.length === rightBuffer.length && timingSafeEqual(leftBuffer, rightBuffer);
 }

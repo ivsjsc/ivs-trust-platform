@@ -33,6 +33,7 @@ export function collectStartupEnvProblems(env: NodeJS.ProcessEnv): StartupEnvVal
   validateDatabaseUrl(env, result);
   validateQrHmacConfig(env, result);
   validateFirebaseAdminConfig(env, result);
+  validateVnptEkycConfig(env, result);
   validateOptionalUrls(env, result);
   validatePositiveIntegerVars(env, result);
   validateProductionFlags(env, result);
@@ -175,6 +176,57 @@ function validateOptionalUrls(env: NodeJS.ProcessEnv, result: StartupEnvValidati
     if (!isUrlWithProtocol(origin, ['http:', 'https:'])) {
       result.errors.push('FRONTEND_ORIGINS must contain only valid http:// or https:// origins.');
       return;
+    }
+  }
+}
+
+function validateVnptEkycConfig(env: NodeJS.ProcessEnv, result: StartupEnvValidationResult): void {
+  if (hasText(env.VNPT_EKYC_ENABLED) && !['true', 'false'].includes(env.VNPT_EKYC_ENABLED)) {
+    result.errors.push('VNPT_EKYC_ENABLED must be true or false when set.');
+  }
+
+  if (
+    hasText(env.VNPT_EKYC_AUTH_MODE) &&
+    !['TOKEN_LEVEL_1', 'STATIC_ACCESS_TOKEN_TEST'].includes(env.VNPT_EKYC_AUTH_MODE)
+  ) {
+    result.errors.push('VNPT_EKYC_AUTH_MODE must be TOKEN_LEVEL_1 or STATIC_ACCESS_TOKEN_TEST when set.');
+  }
+
+  if (env.VNPT_EKYC_ENABLED !== 'true') {
+    return;
+  }
+
+  for (const name of ['VNPT_EKYC_API_BASE_URL', 'VNPT_EKYC_CALLBACK_URL', 'VNPT_EKYC_RETURN_URL', 'VNPT_EKYC_WEBHOOK_SECRET']) {
+    if (!hasText(env[name])) {
+      result.errors.push(`${name} is required when VNPT_EKYC_ENABLED=true.`);
+    }
+  }
+
+  const authMode = env.VNPT_EKYC_AUTH_MODE ?? 'TOKEN_LEVEL_1';
+  const hasTokenId = hasText(env.VNPT_EKYC_TOKEN_ID) || hasText(env.VNPT_EKYC_CLIENT_ID);
+  const hasTokenKey = hasText(env.VNPT_EKYC_TOKEN_KEY) || hasText(env.VNPT_EKYC_CLIENT_SECRET);
+
+  if (authMode === 'TOKEN_LEVEL_1') {
+    if (!hasTokenId) {
+      result.errors.push('VNPT_EKYC_TOKEN_ID or VNPT_EKYC_CLIENT_ID is required when VNPT_EKYC_AUTH_MODE=TOKEN_LEVEL_1.');
+    }
+    if (!hasTokenKey) {
+      result.errors.push('VNPT_EKYC_TOKEN_KEY or VNPT_EKYC_CLIENT_SECRET is required when VNPT_EKYC_AUTH_MODE=TOKEN_LEVEL_1.');
+    }
+  }
+
+  if (authMode === 'STATIC_ACCESS_TOKEN_TEST') {
+    if (!hasText(env.VNPT_EKYC_ACCESS_TOKEN)) {
+      result.errors.push('VNPT_EKYC_ACCESS_TOKEN is required when VNPT_EKYC_AUTH_MODE=STATIC_ACCESS_TOKEN_TEST.');
+    }
+    if (env.NODE_ENV === 'production') {
+      result.errors.push('VNPT_EKYC_AUTH_MODE=STATIC_ACCESS_TOKEN_TEST must not be used in production.');
+    }
+  }
+
+  for (const name of ['VNPT_EKYC_API_BASE_URL', 'VNPT_EKYC_CALLBACK_URL', 'VNPT_EKYC_RETURN_URL']) {
+    if (hasText(env[name]) && !isUrlWithProtocol(env[name], ['http:', 'https:'])) {
+      result.errors.push(`${name} must be a valid http:// or https:// URL.`);
     }
   }
 }

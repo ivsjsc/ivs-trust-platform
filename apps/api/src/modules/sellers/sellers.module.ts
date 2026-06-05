@@ -3,7 +3,7 @@ import { AdminGuard } from '../admin/admin.guard';
 import { ProductsModule } from '../products/products.module';
 import { QrCoreModule } from '../qr-core/qr-core.module';
 import { AdminSellerKycController } from './admin-seller-kyc.controller';
-import { EKYC_PROVIDER, MockEKycProvider } from './ekyc.provider';
+import { EKYC_PROVIDER, MockEKycProvider, VnptEKycProvider } from './ekyc.provider';
 import { SellerQrController } from './seller-qr.controller';
 import { SellersController } from './sellers.controller';
 import { SellersService } from './sellers.service';
@@ -16,7 +16,7 @@ import { SellersService } from './sellers.service';
     AdminGuard,
     {
       provide: EKYC_PROVIDER,
-      useClass: MockEKycProvider
+      useFactory: () => (process.env.VNPT_EKYC_ENABLED === 'true' ? new VnptEKycProvider() : new MockEKycProvider())
     }
   ],
   exports: [SellersService]
