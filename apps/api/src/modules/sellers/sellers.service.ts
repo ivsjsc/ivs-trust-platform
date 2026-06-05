@@ -142,7 +142,7 @@ export class SellersService {
 
   async submitKyc(input: { ownerUserId: string; sellerId?: string; documents?: SellerDocumentInput[] }) {
     const seller = await this.resolveSeller(input);
-    const kycCase = await this.getLatestKycCase(seller.id);
+    const kycCase = await this.getOrCreateLatestKycCase(seller.id, input.ownerUserId);
     const fromStatus = kycCase.status as KycStatus;
 
     if (![KycStatus.DRAFT, KycStatus.NEED_MORE_INFO, KycStatus.REJECTED, KycStatus.EXPIRED].includes(fromStatus)) {
@@ -220,7 +220,7 @@ export class SellersService {
 
   async getKyc(input: { ownerUserId: string; sellerId?: string }) {
     const seller = await this.resolveSeller(input);
-    const kycCase = await this.getLatestKycCase(seller.id);
+    const kycCase = await this.getOrCreateLatestKycCase(seller.id, input.ownerUserId);
     const documents = await this.prisma.sellerDocument.findMany({ where: { sellerId: seller.id, kycCaseId: kycCase.id } });
 
     await this.auditLogger.append({
@@ -249,7 +249,7 @@ export class SellersService {
     }
 
     const seller = await this.resolveSeller(input);
-    const kycCase = await this.getLatestKycCase(seller.id);
+    const kycCase = await this.getOrCreateLatestKycCase(seller.id, input.ownerUserId);
     const currentStatus = kycCase.status as KycStatus;
 
     if (
@@ -346,7 +346,7 @@ export class SellersService {
 
   async getKycStatus(input: { ownerUserId: string; sellerId?: string }) {
     const seller = await this.resolveSeller(input);
-    const kycCase = await this.getLatestKycCase(seller.id);
+    const kycCase = await this.getOrCreateLatestKycCase(seller.id, input.ownerUserId);
     const metadata = asRecord(kycCase.metadata);
     const vnpt = asRecord(metadata.vnpt);
 
@@ -372,7 +372,7 @@ export class SellersService {
     }
 
     const profile = await this.prisma.sellerProfile.findUnique({ where: { sellerId: seller.id } });
-    const kycCase = await this.getLatestKycCase(seller.id);
+    const kycCase = await this.getOrCreateLatestKycCase(seller.id, input.actorId);
     const documents = await this.prisma.sellerDocument.findMany({ where: { sellerId: seller.id, kycCaseId: kycCase.id } });
 
     await this.auditLogger.append({
@@ -657,6 +657,41 @@ export class SellersService {
     }
 
     return kycCase;
+  }
+
+  private async getOrCreateLatestKycCase(sellerId: string, actorId: string) {
+    const kycCase = await this.prisma.sellerKycCase.findFirst({
+      where: { sellerId },
+      orderBy: { createdAt: 'desc' }
+    });
+
+    if (kycCase) {
+      return kycCase;
+    }
+
+    const created = await this.prisma.sellerKycCase.create({
+      data: {
+        sellerId,
+        status: KycStatus.DRAFT as any,
+        metadata: {
+          backfilledBy: 'system:kyc-case-backfill',
+          backfillReason: 'Existing seller was missing a KYC case'
+        } as any
+      }
+    });
+
+    await this.auditLogger.append({
+      actorId,
+      action: 'SELLER_KYC_CASE_BACKFILLED',
+      entityType: 'seller_kyc_case',
+      entityId: created.id,
+      after: {
+        sellerId,
+        status: created.status
+      }
+    });
+
+    return created;
   }
 
   private async findKycCaseForVnptResult(result: EKycWebhookResult) {

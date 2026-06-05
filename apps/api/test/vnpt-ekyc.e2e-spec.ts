@@ -141,6 +141,50 @@ describeIfDb('VNPT eKYC integration', () => {
     expect(afterTechnicalError.body.lastTechnicalErrorAt).toBeDefined();
   });
 
+  it('backfills a draft KYC case for legacy sellers before VNPT status/session calls', async () => {
+    const legacySeller = await prisma.seller.create({
+      data: {
+        ownerUserId: 'seller_user_vnpt_legacy',
+        code: 'seller-vnpt-legacy',
+        displayName: 'seller-vnpt-legacy'
+      }
+    });
+    await prisma.sellerProfile.create({
+      data: {
+        sellerId: legacySeller.id,
+        sellerType: 'BUSINESS',
+        legalName: 'Legacy Legal Co',
+        taxCode: 'legacy-tax',
+        countryCode: 'VN',
+        contactEmail: 'legacy@example.test'
+      }
+    });
+
+    const headers = { 'x-user-id': 'seller_user_vnpt_legacy', 'x-seller-id': legacySeller.id };
+    const status = await request(app.getHttpServer()).get('/v1/sellers/me/kyc/status').set(headers).expect(200);
+
+    expect(status.body).toMatchObject({
+      sellerId: legacySeller.id,
+      status: 'DRAFT'
+    });
+
+    const backfilledCase = await prisma.sellerKycCase.findFirst({
+      where: { sellerId: legacySeller.id },
+      orderBy: { createdAt: 'desc' }
+    });
+    expect(backfilledCase).toMatchObject({
+      sellerId: legacySeller.id,
+      status: 'DRAFT'
+    });
+
+    const session = await request(app.getHttpServer()).post('/v1/sellers/me/kyc/vnpt/session').set(headers).send({}).expect(201);
+    expect(session.body).toMatchObject({
+      provider: 'vnpt',
+      status: 'AUTO_CHECKING',
+      sdkAvailable: false
+    });
+  });
+
   it('rejects invalid VNPT webhook signatures', async () => {
     await request(app.getHttpServer())
       .post('/v1/webhooks/vnpt/ekyc')
