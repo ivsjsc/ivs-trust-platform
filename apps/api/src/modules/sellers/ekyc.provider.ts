@@ -126,6 +126,26 @@ export interface EKycSessionResult {
   providerReference: string;
   sdkAvailable?: boolean;
   unavailableReason?: string;
+  sdkConfig?: {
+    backendUrl: string;
+    tokenId: string;
+    tokenKey: string;
+    accessToken: string;
+    language: 'vi' | 'en';
+    flowType: 'DOCUMENT';
+    typeDocument: number;
+    listItem: number[];
+    useWebcam: boolean;
+    useUpload: boolean;
+    showResult: boolean;
+    showHelp: boolean;
+    showTrademark: boolean;
+    checkLivenessCard: boolean;
+    checkLivenessFace: boolean;
+    checkMaskedFace: boolean;
+    compareFace: boolean;
+    advanceLivenessFace: boolean;
+  };
   rawResponse: {
     redacted: true;
     provider: string;
@@ -163,6 +183,42 @@ export class VnptEKycProvider implements EKycProvider {
     const config = getVnptConfig();
     this.buildAuthHeaders(config);
     const sessionId = `ivs-vnpt-orchestration-${input.kycCaseId}`;
+
+    if (process.env.VNPT_EKYC_SDK_WEB_ENABLED === 'true') {
+      return {
+        provider: 'vnpt',
+        sessionId,
+        providerReference: sessionId,
+        expiresAt: new Date(Date.now() + 10 * 60 * 1000).toISOString(),
+        sdkAvailable: true,
+        sdkConfig: {
+          backendUrl: config.baseUrl,
+          tokenId: config.tokenId,
+          tokenKey: config.tokenKey,
+          accessToken: config.accessToken,
+          language: 'vi',
+          flowType: 'DOCUMENT',
+          typeDocument: 99,
+          listItem: [-1, 5, 6, 7, 9],
+          useWebcam: true,
+          useUpload: false,
+          showResult: true,
+          showHelp: true,
+          showTrademark: false,
+          checkLivenessCard: true,
+          checkLivenessFace: true,
+          checkMaskedFace: true,
+          compareFace: true,
+          advanceLivenessFace: true
+        },
+        rawResponse: {
+          redacted: true,
+          provider: 'vnpt',
+          reference: sessionId
+        }
+      };
+    }
+
     const unavailableReason =
       'VNPT uploaded API document defines server-side image/OCR/face endpoints, not SDK-Web /sessions or redirect URL.';
 

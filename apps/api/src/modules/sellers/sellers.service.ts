@@ -340,7 +340,83 @@ export class SellersService {
       expiresAt: session.expiresAt,
       sdkAvailable: session.sdkAvailable ?? true,
       unavailableReason: session.unavailableReason,
+      sdkConfig: session.sdkConfig,
       status: activeCase.status
+    };
+  }
+
+  async submitVnptKycResult(input: { ownerUserId: string; sellerId?: string; sessionId?: string; result: unknown }) {
+    if (typeof input.sessionId !== 'string' || input.sessionId.trim().length === 0) {
+      throw new BadRequestException('VNPT sessionId is required');
+    }
+
+    const seller = await this.resolveSeller(input);
+    const kycCase = await this.getOrCreateLatestKycCase(seller.id, input.ownerUserId);
+    const metadata = asRecord(kycCase.metadata);
+    const vnpt = asRecord(metadata.vnpt);
+    const expectedSessionId = typeof vnpt.sessionId === 'string' ? vnpt.sessionId : undefined;
+
+    if (expectedSessionId && expectedSessionId !== input.sessionId) {
+      throw new BadRequestException('VNPT sessionId does not match current KYC session');
+    }
+
+    const summary = summarizeVnptSdkResult(input.result);
+    const nextStatus = summary.verified ? KycStatus.MANUAL_REVIEW : KycStatus.NEED_MORE_INFO;
+    const mergedMetadata = mergeKycMetadata(kycCase.metadata, {
+      vnpt: {
+        sessionId: input.sessionId,
+        sessionStatus: summary.verified ? 'APPROVED' : 'NEED_MORE_INFO',
+        providerStatus: summary.verified ? 'VERIFIED' : 'NEED_MORE_INFO',
+        sdkResultReceivedAt: new Date().toISOString(),
+        sdkResultRedacted: true,
+        sdkResultSummary: summary
+      }
+    });
+
+    let updated = kycCase;
+    if (canTransitionKycStatus(kycCase.status as KycStatus, nextStatus)) {
+      updated = await this.transitionKycCase({
+        caseId: kycCase.id,
+        fromStatus: kycCase.status as KycStatus,
+        toStatus: nextStatus,
+        actorId: 'system:vnpt-sdk-web',
+        decision: summary.verified ? 'VNPT_SDK_WEB_VERIFIED' : 'VNPT_SDK_WEB_NEEDS_MORE_INFO',
+        reason: summary.reasonCodes.join(', ') || undefined,
+        metadata: mergedMetadata,
+        providerReference: input.sessionId,
+        riskScore: summary.riskScore
+      });
+    } else {
+      updated = await this.prisma.sellerKycCase.update({
+        where: { id: kycCase.id },
+        data: {
+          providerReference: input.sessionId,
+          riskScore: summary.riskScore ?? kycCase.riskScore,
+          metadata: mergedMetadata as any
+        }
+      });
+    }
+
+    await this.auditLogger.append({
+      actorId: input.ownerUserId,
+      action: 'VNPT_SDK_WEB_RESULT_RECEIVED',
+      entityType: 'seller_kyc_case',
+      entityId: updated.id,
+      after: {
+        status: updated.status,
+        sessionId: input.sessionId,
+        verified: summary.verified,
+        rawResultRedacted: true
+      }
+    });
+
+    return {
+      provider: 'vnpt',
+      sessionId: input.sessionId,
+      status: updated.status,
+      accepted: true,
+      rawResultRedacted: true,
+      summary
     };
   }
 
@@ -770,8 +846,212 @@ function maskTaxCode(taxCode: string | null): string | null {
   return taxCode.length <= 4 ? '***' : `***${taxCode.slice(-4)}`;
 }
 
+type VnptSdkResultSummary = {
+  verified: boolean;
+  riskScore?: number;
+  reasonCodes: string[];
+  topLevelKeys: string[];
+  hasOcrData: boolean;
+  hasSignedData: boolean;
+  hasRawDocumentImage: boolean;
+  hasRawFaceImage: boolean;
+  ocrStatus?: string;
+  documentFrontLiveness?: string;
+  documentBackLiveness?: string;
+  faceLiveness?: string;
+  maskedFace?: string;
+  compareStatus?: string;
+  compareProbability?: number;
+};
+
+function summarizeVnptSdkResult(result: unknown): VnptSdkResultSummary {
+  const root = asRecord(result);
+  const ocr = firstRecord(root, ['ocr', 'ocr_front', 'ocrFront', 'data']);
+  const livenessCardFront = firstRecord(root, ['liveness_card_front', 'livenessCardFront', 'card_front']);
+  const livenessCardBack = firstRecord(root, ['liveness_card_back', 'livenessCardBack', 'card_back']);
+  const livenessFace = firstRecord(root, ['liveness_face', 'livenessFace', 'face_liveness']);
+  const maskedFace = firstRecord(root, ['masked', 'masked_face', 'maskedFace']);
+  const compare = firstRecord(root, ['compare', 'compare_face', 'compareFace']);
+
+  const ocrStatus = firstString(ocr, ['msg', 'status', 'message', 'code']);
+  const documentFrontLiveness = firstString(livenessCardFront, ['liveness', 'status', 'msg']);
+  const documentBackLiveness = firstString(livenessCardBack, ['liveness', 'status', 'msg']);
+  const faceLiveness = firstString(livenessFace, ['liveness', 'status', 'msg']);
+  const maskedFaceStatus =
+    firstNestedString(maskedFace, [['object', 'masked']]) ?? firstString(maskedFace, ['masked', 'status', 'msg']);
+  const compareStatus = firstString(compare, ['msg', 'result', 'status', 'message']);
+  const compareProbability = firstNumber(compare, ['prob', 'probability', 'similarity', 'score']);
+
+  const hasOcrData = Object.keys(ocr).length > 0;
+  const hasCompareData = Object.keys(compare).length > 0;
+  const hasRawDocumentImage = hasRawImageValue(root, ['doc', 'document', 'card', 'front', 'back']);
+  const hasRawFaceImage = hasRawImageValue(root, ['face', 'portrait', 'selfie']);
+  const hasSignedData = hasAnyKey(root, ['dataBase64', 'dataSign', 'signature', 'hash']);
+
+  const ocrOk = hasOcrData && isOkStatus(ocrStatus);
+  const frontLivenessOk = Object.keys(livenessCardFront).length > 0 && isSuccessStatus(documentFrontLiveness);
+  const backLivenessOk = Object.keys(livenessCardBack).length > 0 && isSuccessStatus(documentBackLiveness);
+  const faceLivenessOk = Object.keys(livenessFace).length > 0 && isSuccessStatus(faceLiveness);
+  const maskedFaceOk = Object.keys(maskedFace).length > 0 && !isMaskedFaceRejected(maskedFaceStatus);
+  const compareOk =
+    hasCompareData &&
+    (isMatchStatus(compareStatus) || (typeof compareProbability === 'number' && compareProbability >= 90));
+
+  const reasonCodes: string[] = [];
+  if (!ocrOk) reasonCodes.push(hasOcrData ? 'OCR_NOT_OK' : 'OCR_MISSING');
+  if (!frontLivenessOk) reasonCodes.push('DOCUMENT_FRONT_LIVENESS_NOT_OK');
+  if (!backLivenessOk) reasonCodes.push('DOCUMENT_BACK_LIVENESS_NOT_OK');
+  if (!faceLivenessOk) reasonCodes.push('FACE_LIVENESS_NOT_OK');
+  if (!maskedFaceOk) reasonCodes.push('MASKED_FACE_NOT_OK');
+  if (!compareOk) reasonCodes.push(hasCompareData ? 'FACE_COMPARE_NOT_MATCH' : 'FACE_COMPARE_MISSING');
+
+  const verified =
+    ocrOk &&
+    frontLivenessOk &&
+    backLivenessOk &&
+    faceLivenessOk &&
+    maskedFaceOk &&
+    compareOk;
+
+  return stripUndefined({
+    verified,
+    riskScore: typeof compareProbability === 'number' ? clampRiskScore(100 - compareProbability) : undefined,
+    reasonCodes,
+    topLevelKeys: Object.keys(root).slice(0, 50).sort(),
+    hasOcrData,
+    hasSignedData,
+    hasRawDocumentImage,
+    hasRawFaceImage,
+    ocrStatus,
+    documentFrontLiveness,
+    documentBackLiveness,
+    faceLiveness,
+    maskedFace: maskedFaceStatus,
+    compareStatus,
+    compareProbability
+  }) as VnptSdkResultSummary;
+}
+
 function asRecord(value: unknown): Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+}
+
+function firstRecord(root: Record<string, unknown>, keys: string[]): Record<string, unknown> {
+  for (const key of keys) {
+    const candidate = asRecord(root[key]);
+    if (Object.keys(candidate).length > 0) {
+      return candidate;
+    }
+  }
+  return {};
+}
+
+function firstString(root: Record<string, unknown>, keys: string[]): string | undefined {
+  for (const key of keys) {
+    const value = root[key];
+    if (typeof value === 'string' && value.trim().length > 0) {
+      return value.trim();
+    }
+    if (typeof value === 'number' || typeof value === 'boolean') {
+      return String(value);
+    }
+  }
+  return undefined;
+}
+
+function firstNestedString(root: Record<string, unknown>, paths: string[][]): string | undefined {
+  for (const path of paths) {
+    let current: unknown = root;
+    for (const segment of path) {
+      current = asRecord(current)[segment];
+    }
+    if (typeof current === 'string' && current.trim().length > 0) {
+      return current.trim();
+    }
+    if (typeof current === 'number' || typeof current === 'boolean') {
+      return String(current);
+    }
+  }
+  return undefined;
+}
+
+function firstNumber(root: Record<string, unknown>, keys: string[]): number | undefined {
+  for (const key of keys) {
+    const value = root[key];
+    if (typeof value === 'number' && Number.isFinite(value)) {
+      return value;
+    }
+    if (typeof value === 'string' && value.trim().length > 0) {
+      const parsed = Number(value);
+      if (Number.isFinite(parsed)) {
+        return parsed;
+      }
+    }
+  }
+  return undefined;
+}
+
+function isOkStatus(value?: string): boolean {
+  if (!value) return false;
+  const normalized = value.trim().toLowerCase();
+  return ['ok', 'success', 'valid', 'verified', 'matched', 'match', 'true', '1', '200'].includes(normalized);
+}
+
+function isSuccessStatus(value?: string): boolean {
+  if (!value) return false;
+  const normalized = value.trim().toLowerCase();
+  return ['success', 'ok', 'valid', 'true', '1', '200', 'pass', 'passed'].includes(normalized);
+}
+
+function isMatchStatus(value?: string): boolean {
+  if (!value) return false;
+  const normalized = value.trim().toLowerCase();
+  return ['match', 'matched', 'same', 'success', 'ok', 'true', '1', '200'].includes(normalized);
+}
+
+function isMaskedFaceRejected(value?: string): boolean {
+  if (!value) return true;
+  const normalized = value.trim().toLowerCase();
+  return ['yes', 'true', '1', 'masked', 'fail', 'failed', 'error'].includes(normalized);
+}
+
+function hasRawImageValue(value: unknown, keyHints: string[]): boolean {
+  if (Array.isArray(value)) {
+    return value.some((entry) => hasRawImageValue(entry, keyHints));
+  }
+  if (typeof value !== 'object' || value === null) {
+    return false;
+  }
+
+  return Object.entries(value as Record<string, unknown>).some(([key, entryValue]) => {
+    const normalizedKey = key.toLowerCase().replace(/[^a-z0-9]/g, '');
+    const keyLooksLikeImage =
+      keyHints.some((hint) => normalizedKey.includes(hint)) &&
+      (normalizedKey.includes('base64') || normalizedKey.includes('image') || normalizedKey.includes('img'));
+    const valueLooksLikeImage =
+      typeof entryValue === 'string' &&
+      entryValue.length > 100 &&
+      (/^data:image\//i.test(entryValue) || /^[a-z0-9+/=\r\n]+$/i.test(entryValue));
+
+    return (keyLooksLikeImage && typeof entryValue === 'string') || valueLooksLikeImage || hasRawImageValue(entryValue, keyHints);
+  });
+}
+
+function hasAnyKey(value: unknown, keys: string[]): boolean {
+  if (Array.isArray(value)) {
+    return value.some((entry) => hasAnyKey(entry, keys));
+  }
+  if (typeof value !== 'object' || value === null) {
+    return false;
+  }
+
+  return Object.entries(value as Record<string, unknown>).some(
+    ([key, entryValue]) => keys.includes(key) || hasAnyKey(entryValue, keys)
+  );
+}
+
+function clampRiskScore(value: number): number {
+  return Math.max(0, Math.min(100, Math.round(value)));
 }
 
 function mergeKycMetadata(existing: unknown, patch: Record<string, unknown>) {
