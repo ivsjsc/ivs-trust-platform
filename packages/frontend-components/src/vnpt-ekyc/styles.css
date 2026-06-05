@@ -11,10 +11,24 @@
   font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
 }
 
-/* Header */
+.kyc-panel {
+  background: #fff;
+  border: 1px solid #e5e7eb;
+  border-radius: 8px;
+  padding: 1.5rem;
+}
+
+.kyc-eyebrow {
+  color: #c8242d;
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0;
+  margin: 0 0 0.5rem;
+  text-transform: uppercase;
+}
+
 .kyc-header {
-  text-align: center;
-  margin-bottom: 2rem;
+  margin-bottom: 1.5rem;
 }
 
 .kyc-header h1 {
@@ -34,131 +48,85 @@
   color: #666;
 }
 
-/* Requirements Section */
-.kyc-requirements {
-  background: #f8f9fa;
-  border: 1px solid #e9ecef;
-  border-radius: 8px;
-  padding: 1.5rem;
-  margin-bottom: 2rem;
-}
-
-.kyc-requirements h2 {
-  font-size: 1.25rem;
-  color: #1a1a1a;
+.kyc-status-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 0.75rem;
   margin-bottom: 1rem;
 }
 
-.kyc-requirements ul {
-  list-style: none;
-  padding: 0;
-  margin: 0;
-}
-
-.kyc-requirements li {
-  padding: 0.5rem 0;
-  font-size: 1rem;
-  color: #333;
-}
-
-/* Process Steps */
-.kyc-process {
-  margin-bottom: 2rem;
-}
-
-.kyc-process h2 {
-  font-size: 1.25rem;
-  color: #1a1a1a;
-  margin-bottom: 1.5rem;
-}
-
-.process-steps {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
-  gap: 1.5rem;
-}
-
-.step {
-  background: #fff;
-  border: 2px solid #e9ecef;
+.kyc-status-tile {
+  background: #f8f9fa;
+  border: 1px solid #e5e7eb;
   border-radius: 8px;
-  padding: 1.5rem;
-  text-align: center;
-  transition: border-color 0.2s;
+  padding: 1rem;
 }
 
-.step:hover {
-  border-color: #18D696;
+.kyc-status-tile span {
+  color: #6b7280;
+  display: block;
+  font-size: 0.75rem;
 }
 
-.step-number {
-  width: 48px;
-  height: 48px;
-  border-radius: 50%;
-  background: #18D696;
-  color: #fff;
-  font-size: 1.5rem;
-  font-weight: bold;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  margin: 0 auto 1rem;
-}
-
-.step h3 {
-  font-size: 1.1rem;
-  color: #1a1a1a;
-  margin-bottom: 0.5rem;
-}
-
-.step p {
-  font-size: 0.9rem;
-  color: #666;
-  margin: 0;
-}
-
-/* Privacy Section */
-.kyc-privacy {
-  background: #e8f5e9;
-  border: 1px solid #18D696;
-  border-radius: 8px;
-  padding: 1.5rem;
-  margin-bottom: 2rem;
-}
-
-.kyc-privacy h2 {
-  font-size: 1.25rem;
-  color: #1a1a1a;
-  margin-bottom: 0.5rem;
-}
-
-.kyc-privacy p {
+.kyc-status-tile strong {
+  color: #111827;
+  display: block;
   font-size: 0.95rem;
-  color: #333;
-  margin: 0;
+  margin-top: 0.25rem;
 }
 
-/* Start Button */
-.kyc-start-button {
-  width: 100%;
-  padding: 1rem 2rem;
-  font-size: 1.25rem;
-  font-weight: 600;
-  color: #fff;
-  background: linear-gradient(135deg, #18D696 0%, #0fc487 100%);
-  border: none;
+.kyc-muted {
+  color: #6b7280;
+  font-size: 0.95rem;
+}
+
+.kyc-success {
+  background: #ecfdf5;
+  border: 1px solid #a7f3d0;
+  border-radius: 8px;
+  color: #047857;
+  padding: 0.75rem;
+}
+
+.kyc-error {
+  background: #fff1f2;
+  border: 1px solid #fecdd3;
+  border-radius: 8px;
+  color: #be123c;
+  padding: 0.75rem;
+}
+
+.kyc-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  margin-top: 1rem;
+}
+
+.kyc-primary-button,
+.kyc-secondary-button {
   border-radius: 8px;
   cursor: pointer;
-  transition: transform 0.2s, box-shadow 0.2s;
+  font-size: 0.95rem;
+  font-weight: 700;
+  padding: 0.75rem 1rem;
 }
 
-.kyc-start-button:hover {
-  transform: translateY(-2px);
-  box-shadow: 0 4px 12px rgba(24, 214, 150, 0.4);
+.kyc-primary-button {
+  background: #c8242d;
+  border: none;
+  color: #fff;
 }
 
-.kyc-start-button:active {
-  transform: translateY(0);
+.kyc-secondary-button {
+  background: #fff;
+  border: 1px solid #d1d5db;
+  color: #374151;
+}
+
+.kyc-primary-button:disabled {
+  cursor: not-allowed;
+  opacity: 0.7;
 }
 
 /* ====================

@@ -111,21 +111,151 @@ export interface VnptEkycComponentProps {
   loading?: boolean;
 }
 
-// KYC Submission Data
-export interface KycSubmissionData {
-  documentType: string;
-  ocrData: VnptEkycResult['ocr_data'];
-  livenessCard: VnptEkycResult['liveness_card'];
-  livenessFace: VnptEkycResult['liveness_face'];
-  compareFace: VnptEkycResult['compare_face'];
-  images: VnptEkycResult['images'];
-  metadata?: Record<string, any>;
+export type SellerKycStatus =
+  | 'NOT_SUBMITTED'
+  | 'REQUESTED'
+  | 'PROCESSING'
+  | 'AUTO_CHECKING'
+  | 'MANUAL_REVIEW'
+  | 'APPROVED'
+  | 'REJECTED'
+  | 'TECHNICAL_ERROR'
+  | 'ERROR'
+  | 'EXPIRED';
+
+export type LegacySellerKycStatus =
+  | 'not_started'
+  | 'draft'
+  | 'submitted'
+  | 'provider_pending'
+  | 'approved'
+  | 'rejected'
+  | 'expired'
+  | 'failed';
+
+export interface SellerKycSessionRecord {
+  id?: string | null;
+  sessionId?: string | null;
+  applicationId?: string | null;
+  provider?: string | null;
+  status?: SellerKycStatus | LegacySellerKycStatus | string | null;
+  providerStatus?: string | null;
+  providerCode?: string | null;
+  providerMessage?: string | null;
+  technicalError?: unknown;
+  providerError?: unknown;
+  errorMessage?: string | null;
+  sdkUrl?: string | null;
+  redirectUrl?: string | null;
+  launchUrl?: string | null;
+  createdAt?: string | null;
+  updatedAt?: string | null;
+  expiresAt?: string | null;
 }
 
-// KYC Document Input (matches backend API)
-export interface SellerDocumentInput {
-  documentType: string;
-  storageKey: string;
-  checksum: string;
-  metadata?: Record<string, any>;
+export interface SellerKycStatusPayload {
+  sellerFinalStatus?: string | null;
+  sellerKycStatus?: string | null;
+  sellerStatus?: string | null;
+  finalStatus?: string | null;
+  kycStatus?: string | null;
+  latestVnptSessionStatus?: string | null;
+  latestSessionStatus?: string | null;
+  vnptSessionStatus?: string | null;
+  sessionStatus?: string | null;
+  latestVnptSession?: SellerKycSessionRecord | null;
+  latestSession?: SellerKycSessionRecord | null;
+  session?: SellerKycSessionRecord | null;
+  sessions?: SellerKycSessionRecord[];
+}
+
+export interface StartSellerVnptKycSessionInput {
+  returnUrl?: string;
+}
+
+export interface StartSellerVnptKycSessionResult extends SellerKycSessionRecord {
+  message?: string | null;
+}
+
+const LEGACY_STATUS_MAP: Record<LegacySellerKycStatus, SellerKycStatus> = {
+  not_started: 'NOT_SUBMITTED',
+  draft: 'REQUESTED',
+  submitted: 'REQUESTED',
+  provider_pending: 'PROCESSING',
+  approved: 'APPROVED',
+  rejected: 'REJECTED',
+  expired: 'EXPIRED',
+  failed: 'TECHNICAL_ERROR'
+};
+
+const KYC_STATUS_SET = new Set<SellerKycStatus>([
+  'NOT_SUBMITTED',
+  'REQUESTED',
+  'PROCESSING',
+  'AUTO_CHECKING',
+  'MANUAL_REVIEW',
+  'APPROVED',
+  'REJECTED',
+  'TECHNICAL_ERROR',
+  'ERROR',
+  'EXPIRED'
+]);
+
+export function normalizeKycStatus(status: SellerKycStatus | LegacySellerKycStatus | string | null | undefined): SellerKycStatus {
+  if (!status) {
+    return 'NOT_SUBMITTED';
+  }
+
+  const raw = String(status).trim();
+  if (raw in LEGACY_STATUS_MAP) {
+    return LEGACY_STATUS_MAP[raw as LegacySellerKycStatus];
+  }
+
+  const normalized = raw.toUpperCase().replace(/[\s-]+/g, '_') as SellerKycStatus;
+  return KYC_STATUS_SET.has(normalized) ? normalized : 'ERROR';
+}
+
+export function isTerminalKycStatus(status: SellerKycStatus | LegacySellerKycStatus | string | null | undefined): boolean {
+  const normalized = normalizeKycStatus(status);
+  return ['APPROVED', 'REJECTED', 'EXPIRED', 'TECHNICAL_ERROR', 'ERROR'].includes(normalized);
+}
+
+export function getLatestKycSession(payload: SellerKycStatusPayload | null | undefined): SellerKycSessionRecord | null {
+  return payload?.latestVnptSession ?? payload?.latestSession ?? payload?.session ?? payload?.sessions?.[0] ?? null;
+}
+
+export function getSellerFinalKycStatus(payload: SellerKycStatusPayload | null | undefined): SellerKycStatus {
+  return normalizeKycStatus(
+    payload?.sellerFinalStatus ??
+      payload?.sellerKycStatus ??
+      payload?.sellerStatus ??
+      payload?.finalStatus ??
+      payload?.kycStatus
+  );
+}
+
+export function getLatestVnptSessionStatus(payload: SellerKycStatusPayload | null | undefined): SellerKycStatus {
+  const latestSession = getLatestKycSession(payload);
+  return normalizeKycStatus(
+    payload?.latestVnptSessionStatus ??
+      payload?.latestSessionStatus ??
+      payload?.vnptSessionStatus ??
+      payload?.sessionStatus ??
+      latestSession?.status ??
+      latestSession?.providerStatus
+  );
+}
+
+export function getSafeKycLaunchUrl(input: StartSellerVnptKycSessionResult | SellerKycSessionRecord | null | undefined): string | null {
+  const raw = input?.sdkUrl ?? input?.redirectUrl ?? input?.launchUrl;
+  if (!raw || typeof window === 'undefined') {
+    return null;
+  }
+
+  try {
+    const url = new URL(raw, window.location.origin);
+    return url.protocol === 'https:' || url.protocol === 'http:' ? url.toString() : null;
+  } catch {
+    return null;
+  }
 }

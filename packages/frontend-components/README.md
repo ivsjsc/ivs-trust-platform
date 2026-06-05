@@ -1,66 +1,30 @@
 # @ivs/frontend-components
 
-VNPT eKYC SDK Web integration components for IVS Trust Platform seller onboarding.
+React components for IVS Trust Platform integrations.
 
-## Features
+## VNPT eKYC
 
-- 🎯 **Complete KYC Flow**: Document verification + face liveness check
-- 🚀 **React Components**: Ready-to-use components with TypeScript support
-- 🔒 **Secure**: Automatic submission to backend KYC endpoints
-- 🎨 **Customizable**: Full control over UI styling and SDK configuration
-- 📱 **Responsive**: Mobile-friendly design
-- 🇻🇳 **Vietnamese Support**: Built-in language and document type support
+The supported seller flow is server-side VNPT orchestration:
 
-## Quick Start
+1. Frontend calls `POST /v1/sellers/me/kyc/vnpt/session`.
+2. Backend creates or records the provider session without exposing VNPT credentials.
+3. Frontend redirects only when the backend returns a safe launch URL.
+4. Frontend polls `GET /v1/sellers/me/kyc/status`.
+5. Seller final approval remains a backend/admin decision.
+
+The package does not submit raw OCR payloads, CCCD numbers, captured images, VNPT tokens, or full provider responses to `/v1/sellers/me/kyc/submit`.
 
 ```tsx
 import { SellerKycOnboarding } from '@ivs/frontend-components';
+import '@ivs/frontend-components/dist/vnpt-ekyc/styles.css';
 
 <SellerKycOnboarding
   apiBaseURL="https://api.acfmart.vn"
-  authToken={userToken}
-  onSuccess={() => console.log('KYC submitted!')}
-  onError={(error) => console.error('KYC failed', error)}
+  authToken={firebaseIdToken}
+  onSuccess={(status) => {
+    redirectToSellerDashboard(status);
+  }}
 />
 ```
 
-## Installation
-
-```bash
-npm install @ivs/frontend-components
-```
-
-## Documentation
-
-See [INTEGRATION_GUIDE.md](./src/vnpt-ekyc/INTEGRATION_GUIDE.md) for complete documentation.
-
-## Components
-
-### SellerKycOnboarding
-
-Complete seller KYC onboarding flow with introduction, eKYC execution, submission, and result states.
-
-### VnptEkycComponent
-
-Low-level VNPT eKYC SDK wrapper for custom integration flows.
-
-### KycApiService
-
-Service class for communicating with backend KYC endpoints.
-
-## Supported Documents
-
-- National ID (CCCD/CMND)
-- Passport
-- Driver License
-- Military ID
-
-## Tech Stack
-
-- React 18+
-- TypeScript
-- VNPT eKYC SDK Web 2.1.0
-
-## License
-
-Private - IVS Trust Platform
+`VnptEkycComponent` is kept as a low-level experimental SDK wrapper only. Do not use it in production unless the official VNPT SDK-Web contract and asset hosting model are confirmed.

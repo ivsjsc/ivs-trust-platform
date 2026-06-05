@@ -1,281 +1,199 @@
-import React, { useState, useCallback } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { KycApiService } from './KycApiService';
 import {
-  VnptEkycComponent,
-  VnptEkycResult,
-  KycApiService,
-  VnptEkycConfig
-} from '../vnpt-ekyc';
+  getSafeKycLaunchUrl,
+  getSellerFinalKycStatus,
+  getLatestVnptSessionStatus,
+  isTerminalKycStatus,
+  type SellerKycStatus,
+  type SellerKycStatusPayload,
+  type StartSellerVnptKycSessionResult
+} from './types';
 
 interface SellerKycOnboardingProps {
   apiBaseURL: string;
-  authToken: string;
-  vnptConfig?: Partial<VnptEkycConfig>;
-  onSuccess?: (kycResult: any) => void;
+  authToken?: string;
+  authHeaders?: Record<string, string>;
+  returnUrl?: string;
+  pollIntervalMs?: number;
+  onSessionCreated?: (session: StartSellerVnptKycSessionResult) => void;
+  onSuccess?: (status: SellerKycStatusPayload) => void;
   onError?: (error: Error) => void;
 }
 
-type KycStep = 'INIT' | 'EKYC_IN_PROGRESS' | 'SUBMITTING' | 'SUCCESS' | 'ERROR';
+type KycStep = 'LOADING' | 'READY' | 'REQUESTING_SESSION' | 'WAITING_PROVIDER' | 'SUCCESS' | 'ERROR';
 
-/**
- * Seller KYC Onboarding Page Component
- * 
- * Complete onboarding flow that:
- * 1. Shows introduction and requirements
- * 2. Launches VNPT eKYC SDK for document verification + face liveness
- * 3. Submits results to backend KYC endpoint
- * 4. Shows success/error states
- */
-export const SellerKycOnboarding: React.FC<SellerKycOnboardingProps> = ({
+export function SellerKycOnboarding({
   apiBaseURL,
   authToken,
-  vnptConfig = {},
+  authHeaders,
+  returnUrl,
+  pollIntervalMs = 10000,
+  onSessionCreated,
   onSuccess,
   onError
-}) => {
-  const [step, setStep] = useState<KycStep>('INIT');
-  const [errorMessage, setErrorMessage] = useState<string>('');
-  const [ekycResult, setEkycResult] = useState<VnptEkycResult | null>(null);
+}: SellerKycOnboardingProps) {
+  const [step, setStep] = useState<KycStep>('LOADING');
+  const [status, setStatus] = useState<SellerKycStatusPayload | null>(null);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
-  // Initialize API service
-  const apiService = new KycApiService({
-    baseURL: apiBaseURL,
-    authHeaders: {
-      'Authorization': `Bearer ${authToken}`
+  const apiService = useMemo(
+    () =>
+      new KycApiService({
+        baseURL: apiBaseURL,
+        authHeaders: {
+          ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
+          ...authHeaders
+        }
+      }),
+    [apiBaseURL, authHeaders, authToken]
+  );
+
+  const refreshStatus = useCallback(async () => {
+    const nextStatus = await apiService.getKycStatus();
+    setStatus(nextStatus);
+
+    const finalStatus = getSellerFinalKycStatus(nextStatus);
+    if (finalStatus === 'APPROVED') {
+      setStep('SUCCESS');
+      onSuccess?.(nextStatus);
+      return nextStatus;
     }
-  });
 
-  // Handle eKYC completion
-  const handleEkycComplete = useCallback(
-    async (result: VnptEkycResult) => {
-      setEkycResult(result);
-      setStep('SUBMITTING');
+    setStep(finalStatus === 'NOT_SUBMITTED' ? 'READY' : 'WAITING_PROVIDER');
+    return nextStatus;
+  }, [apiService, onSuccess]);
 
+  useEffect(() => {
+    let cancelled = false;
+
+    async function loadInitialStatus() {
       try {
-        // Submit KYC to backend
-        const kycResponse = await apiService.submitKyc(result, {
-          metadata: {
-            flowType: 'vnpt-sdk-web',
-            completedAt: new Date().toISOString()
-          }
-        });
+        const nextStatus = await apiService.getKycStatus();
+        if (cancelled) {
+          return;
+        }
 
-        setStep('SUCCESS');
-        onSuccess?.(kycResponse);
+        setStatus(nextStatus);
+        const finalStatus = getSellerFinalKycStatus(nextStatus);
+        setStep(finalStatus === 'APPROVED' ? 'SUCCESS' : finalStatus === 'NOT_SUBMITTED' ? 'READY' : 'WAITING_PROVIDER');
       } catch (error) {
-        const errorMessage = error instanceof Error ? error.message : 'KYC submission failed';
-        setErrorMessage(errorMessage);
-        setStep('ERROR');
-        onError?.(error instanceof Error ? error : new Error(errorMessage));
+        if (cancelled) {
+          return;
+        }
+        handleError(error);
       }
-    },
-    [apiService, onSuccess, onError]
-  );
+    }
 
-  // Handle eKYC error
-  const handleEkycError = useCallback(
-    (error: Error) => {
-      setErrorMessage(error.message);
-      setStep('ERROR');
-      onError?.(error);
-    },
-    [onError]
-  );
+    void loadInitialStatus();
+    return () => {
+      cancelled = true;
+    };
+  }, [apiService]);
 
-  // Restart the flow
-  const handleRestart = useCallback(() => {
-    setStep('INIT');
-    setErrorMessage('');
-    setEkycResult(null);
-  }, []);
+  useEffect(() => {
+    if (!status || step === 'SUCCESS' || step === 'ERROR') {
+      return;
+    }
 
-  // Start eKYC process
-  const handleStartEkyc = useCallback(() => {
-    setStep('EKYC_IN_PROGRESS');
-  }, []);
+    const finalStatus = getSellerFinalKycStatus(status);
+    const sessionStatus = getLatestVnptSessionStatus(status);
+    if (isTerminalKycStatus(finalStatus) && isTerminalKycStatus(sessionStatus)) {
+      return;
+    }
 
-  // Render step: Initial
-  const renderInitStep = () => (
-    <div className="kyc-onboarding-init">
-      <div className="kyc-header">
-        <h1>📋 Seller Identity Verification</h1>
-        <p>Complete KYC verification to start selling on ACFMart</p>
-      </div>
+    const timer = window.setInterval(() => {
+      void refreshStatus().catch(handleError);
+    }, pollIntervalMs);
 
-      <div className="kyc-requirements">
-        <h2>Requirements</h2>
-        <ul>
-          <li>✅ Valid government-issued ID (National ID, Passport, Driver License, or Military ID)</li>
-          <li>✅ Good lighting for clear photo capture</li>
-          <li>✅ Webcam or camera access enabled</li>
-          <li>✅ Stable internet connection</li>
-        </ul>
-      </div>
+    return () => window.clearInterval(timer);
+  }, [pollIntervalMs, refreshStatus, status, step]);
 
-      <div className="kyc-process">
-        <h2>Verification Process</h2>
-        <div className="process-steps">
-          <div className="step">
-            <div className="step-number">1</div>
-            <h3>Document Verification</h3>
-            <p>Upload or capture your ID document</p>
-          </div>
-          <div className="step">
-            <div className="step-number">2</div>
-            <h3>Face Liveness Check</h3>
-            <p>Verify your identity with a live selfie</p>
-          </div>
-          <div className="step">
-            <div className="step-number">3</div>
-            <h3>Submission</h3>
-            <p>Results sent for review (typically 1-2 business days)</p>
-          </div>
-        </div>
-      </div>
+  const startVnptSession = useCallback(async () => {
+    setStep('REQUESTING_SESSION');
+    setErrorMessage(null);
 
-      <div className="kyc-privacy">
-        <h2>🔒 Privacy & Security</h2>
-        <p>
-          Your data is encrypted and processed securely via VNPT eKYC. 
-          We comply with Vietnam's data protection regulations.
-        </p>
-      </div>
+    try {
+      const session = await apiService.createVnptSession({
+        returnUrl: returnUrl ?? getDefaultReturnUrl()
+      });
+      onSessionCreated?.(session);
 
-      <button className="kyc-start-button" onClick={handleStartEkyc}>
-        Start Verification
-      </button>
-    </div>
-  );
+      const launchUrl = getSafeKycLaunchUrl(session);
+      if (launchUrl) {
+        window.location.assign(launchUrl);
+        return;
+      }
 
-  // Render step: eKYC in progress
-  const renderEkycInProgress = () => (
-    <div className="kyc-onboarding-ekyc">
-      <div className="kyc-header">
-        <h2>🎯 Identity Verification in Progress</h2>
-        <p>Please follow the instructions on screen</p>
-      </div>
+      await refreshStatus();
+    } catch (error) {
+      handleError(error);
+    }
+  }, [apiService, onSessionCreated, refreshStatus, returnUrl]);
 
-      <VnptEkycComponent
-        onEkycComplete={handleEkycComplete}
-        onError={handleEkycError}
-        config={{
-          LANGUAGE: 'vi',
-          TYPE_DOCUMENT: 99, // Show all document types
-          CHECK_LIVENESS_CARD: true,
-          CHECK_LIVENESS_FACE: true,
-          COMPARE_FACE: true,
-          ...vnptConfig
-        }}
-        containerId="seller-kyc-ekyc-container"
-      />
-    </div>
-  );
+  function handleError(error: unknown) {
+    const safeMessage = error instanceof Error ? error.message : 'KYC request failed';
+    setErrorMessage(safeMessage);
+    setStep('ERROR');
+    onError?.(error instanceof Error ? error : new Error(safeMessage));
+  }
 
-  // Render step: Submitting
-  const renderSubmitting = () => (
-    <div className="kyc-onboarding-submitting">
-      <div className="loading-animation">
-        <div className="spinner"></div>
-      </div>
-      <h2>📤 Submitting Your Verification</h2>
-      <p>Please wait while we securely submit your KYC data...</p>
-    </div>
-  );
-
-  // Render step: Success
-  const renderSuccess = () => (
-    <div className="kyc-onboarding-success">
-      <div className="success-icon">✅</div>
-      <h2>Verification Submitted Successfully!</h2>
-      
-      <div className="success-details">
-        <p>Your KYC documents have been submitted for review.</p>
-        
-        {ekycResult?.ocr_data?.full_name && (
-          <div className="verified-info">
-            <h3>Verified Information:</h3>
-            <p><strong>Name:</strong> {ekycResult.ocr_data.full_name}</p>
-            <p><strong>Document Type:</strong> {getDocumentTypeName(ekycResult.type_document)}</p>
-            {ekycResult.ocr_data.id_number && (
-              <p><strong>ID Number:</strong> {maskSensitive(ekycResult.ocr_data.id_number)}</p>
-            )}
-          </div>
-        )}
-
-        <div className="next-steps">
-          <h3>Next Steps:</h3>
-          <ol>
-            <li>Our team will review your documents (1-2 business days)</li>
-            <li>You'll receive an email notification once approved</li>
-            <li>Start listing your products on ACFMart!</li>
-          </ol>
-        </div>
-      </div>
-
-      <button className="kyc-done-button" onClick={() => onSuccess?.({})}>
-        Go to Dashboard
-      </button>
-    </div>
-  );
-
-  // Render step: Error
-  const renderError = () => (
-    <div className="kyc-onboarding-error">
-      <div className="error-icon">❌</div>
-      <h2>Verification Failed</h2>
-      <p className="error-message">{errorMessage}</p>
-
-      <div className="error-help">
-        <h3>Common Issues:</h3>
-        <ul>
-          <li>Document photo is blurry or unclear</li>
-          <li>Face not clearly visible during liveness check</li>
-          <li>Poor lighting conditions</li>
-          <li>Document expired or invalid</li>
-        </ul>
-      </div>
-
-      <div className="error-actions">
-        <button className="retry-button" onClick={handleRestart}>
-          🔄 Try Again
-        </button>
-        <button className="contact-support-button">
-          📞 Contact Support
-        </button>
-      </div>
-    </div>
-  );
+  const finalStatus = getSellerFinalKycStatus(status);
+  const sessionStatus = getLatestVnptSessionStatus(status);
 
   return (
     <div className="seller-kyc-onboarding">
-      {step === 'INIT' && renderInitStep()}
-      {step === 'EKYC_IN_PROGRESS' && renderEkycInProgress()}
-      {step === 'SUBMITTING' && renderSubmitting()}
-      {step === 'SUCCESS' && renderSuccess()}
-      {step === 'ERROR' && renderError()}
+      <div className="kyc-panel">
+        <div className="kyc-header">
+          <p className="kyc-eyebrow">VNPT eKYC</p>
+          <h1>Seller identity verification</h1>
+          <p>
+            This flow uses IVS Trust Platform server-side VNPT orchestration. The browser does not store or submit raw
+            OCR payloads, identity numbers, provider tokens, or captured images.
+          </p>
+        </div>
+
+        <div className="kyc-status-grid">
+          <StatusTile label="Seller KYC" value={finalStatus} />
+          <StatusTile label="Latest VNPT session" value={sessionStatus} />
+        </div>
+
+        {step === 'LOADING' && <p className="kyc-muted">Loading KYC status...</p>}
+        {step === 'REQUESTING_SESSION' && <p className="kyc-muted">Creating a VNPT eKYC session...</p>}
+        {step === 'WAITING_PROVIDER' && (
+          <p className="kyc-muted">KYC is in progress. This page will refresh the status automatically.</p>
+        )}
+        {step === 'SUCCESS' && <p className="kyc-success">KYC has been approved.</p>}
+        {step === 'ERROR' && <p className="kyc-error">{errorMessage}</p>}
+
+        <div className="kyc-actions">
+          <button type="button" className="kyc-primary-button" onClick={startVnptSession} disabled={step === 'REQUESTING_SESSION'}>
+            {step === 'REQUESTING_SESSION' ? 'Creating session...' : 'Start VNPT eKYC'}
+          </button>
+          <button type="button" className="kyc-secondary-button" onClick={() => void refreshStatus().catch(handleError)}>
+            Refresh status
+          </button>
+        </div>
+      </div>
     </div>
   );
-};
-
-// Helper: Get document type name
-function getDocumentTypeName(type: number): string {
-  switch (type) {
-    case -1:
-      return 'National ID';
-    case 5:
-      return 'Passport';
-    case 6:
-      return 'Driver License';
-    case 7:
-      return 'Military ID';
-    default:
-      return 'Unknown';
-  }
 }
 
-// Helper: Mask sensitive data
-function maskSensitive(data: string): string {
-  if (data.length <= 4) return '****';
-  return '*'.repeat(data.length - 4) + data.slice(-4);
+function StatusTile({ label, value }: { label: string; value: SellerKycStatus }) {
+  return (
+    <div className="kyc-status-tile">
+      <span>{label}</span>
+      <strong>{value}</strong>
+    </div>
+  );
+}
+
+function getDefaultReturnUrl(): string | undefined {
+  if (typeof window === 'undefined') {
+    return undefined;
+  }
+
+  return window.location.href;
 }
 
 export default SellerKycOnboarding;

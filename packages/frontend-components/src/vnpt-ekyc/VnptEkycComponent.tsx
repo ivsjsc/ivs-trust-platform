@@ -102,7 +102,6 @@ export const VnptEkycComponent: React.FC<VnptEkycComponentProps> = ({
       link.id = id;
       link.rel = 'stylesheet';
       link.href = href;
-      link.async = true;
       link.onload = () => resolve();
       link.onerror = () => reject(new Error(`Failed to load stylesheet: ${href}`));
       document.head.appendChild(link);
@@ -129,11 +128,17 @@ export const VnptEkycComponent: React.FC<VnptEkycComponentProps> = ({
       ]);
 
       // Wait for SDK script to load
-      await new Promise<void>((resolve) => {
+      await new Promise<void>((resolve, reject) => {
+        let checks = 0;
         const checkSDK = setInterval(() => {
           if (window.FaceVNPTBrowserSDK && window.ekycsdk) {
             clearInterval(checkSDK);
             resolve();
+          }
+          checks += 1;
+          if (checks > 100) {
+            clearInterval(checkSDK);
+            reject(new Error('VNPT eKYC SDK did not become ready'));
           }
         }, 100);
       });
@@ -168,8 +173,6 @@ export const VnptEkycComponent: React.FC<VnptEkycComponentProps> = ({
       } as VnptEkycConfig;
 
       window.ekycsdk.init(mergedConfig, async (result: VnptEkycResult) => {
-        console.log('eKYC Result:', result);
-
         if (flowType === 'DOCUMENT') {
           // Store document result and start face flow
           setDocumentResult(result);

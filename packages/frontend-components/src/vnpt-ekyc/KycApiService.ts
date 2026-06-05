@@ -1,155 +1,104 @@
-import { VnptEkycResult, SellerDocumentInput } from './types';
+import type {
+  SellerKycStatusPayload,
+  StartSellerVnptKycSessionInput,
+  StartSellerVnptKycSessionResult
+} from './types';
 
 export interface ApiConfig {
   baseURL: string;
   authHeaders?: Record<string, string>;
 }
 
-/**
- * KYC API Service
- * 
- * Handles communication with the backend KYC endpoints:
- * - POST /v1/sellers/me/kyc/submit
- * - GET /v1/sellers/me/kyc/status
- * - POST /v1/sellers/me/kyc/vnpt/session
- */
+export class KycApiError extends Error {
+  constructor(
+    public readonly status: number,
+    message: string,
+    public readonly payload?: unknown
+  ) {
+    super(message);
+    this.name = 'KycApiError';
+  }
+}
+
 export class KycApiService {
-  private config: ApiConfig;
+  private readonly config: ApiConfig;
 
   constructor(config: ApiConfig) {
     this.config = config;
   }
 
-  /**
-   * Submit KYC documents after eKYC verification
-   */
-  async submitKyc(
-    ekycResult: VnptEkycResult,
-    options?: {
-      metadata?: Record<string, any>;
-    }
-  ): Promise<any> {
-    const documents: SellerDocumentInput[] = this.mapEkycResultToDocuments(ekycResult, options?.metadata);
+  async getKycStatus(): Promise<SellerKycStatusPayload> {
+    return this.request<SellerKycStatusPayload>('/v1/sellers/me/kyc/status');
+  }
 
-    const response = await fetch(`${this.config.baseURL}/v1/sellers/me/kyc/submit`, {
+  async createVnptSession(input: StartSellerVnptKycSessionInput = {}): Promise<StartSellerVnptKycSessionResult> {
+    return this.request<StartSellerVnptKycSessionResult>('/v1/sellers/me/kyc/vnpt/session', {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        ...this.config.authHeaders
-      },
-      body: JSON.stringify({ documents })
+      body: JSON.stringify(input)
     });
+  }
 
+  private async request<T>(path: string, options: RequestInit = {}): Promise<T> {
+    const headers = new Headers(options.headers);
+    headers.set('Accept', 'application/json');
+
+    if (options.body && !headers.has('Content-Type')) {
+      headers.set('Content-Type', 'application/json');
+    }
+
+    for (const [key, value] of Object.entries(this.config.authHeaders ?? {})) {
+      headers.set(key, value);
+    }
+
+    let response: Response;
+    try {
+      response = await fetch(this.url(path), {
+        ...options,
+        headers
+      });
+    } catch (error) {
+      throw new KycApiError(0, 'Unable to reach IVS Trust KYC API', error);
+    }
+
+    const payload = await readJsonResponse(response);
     if (!response.ok) {
-      const error = await response.json().catch(() => ({ message: 'Unknown error' }));
-      throw new Error(`KYC submission failed: ${error.message || response.statusText}`);
+      throw new KycApiError(response.status, getErrorMessage(payload, response.statusText), payload);
     }
 
-    return response.json();
+    return payload as T;
   }
 
-  /**
-   * Get current KYC status
-   */
-  async getKycStatus(): Promise<any> {
-    const response = await fetch(`${this.config.baseURL}/v1/sellers/me/kyc/status`, {
-      method: 'GET',
-      headers: {
-        ...this.config.authHeaders
-      }
-    });
+  private url(path: string): string {
+    const base = this.config.baseURL.trim().replace(/\/+$/, '');
+    const normalizedPath = path.startsWith('/') ? path : `/${path}`;
 
-    if (!response.ok) {
-      const error = await response.json().catch(() => ({ message: 'Unknown error' }));
-      throw new Error(`Failed to get KYC status: ${error.message || response.statusText}`);
+    if (base.endsWith('/v1') && normalizedPath.startsWith('/v1/')) {
+      return `${base}${normalizedPath.slice(3)}`;
     }
 
-    return response.json();
+    return `${base}${normalizedPath}`;
+  }
+}
+
+async function readJsonResponse(response: Response): Promise<unknown> {
+  const text = await response.text();
+  if (!text) {
+    return null;
   }
 
-  /**
-   * Create VNPT eKYC session (for redirect flow)
-   */
-  async createVnptSession(): Promise<any> {
-    const response = await fetch(`${this.config.baseURL}/v1/sellers/me/kyc/vnpt/session`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        ...this.config.authHeaders
-      }
-    });
+  try {
+    return JSON.parse(text);
+  } catch {
+    return text;
+  }
+}
 
-    if (!response.ok) {
-      const error = await response.json().catch(() => ({ message: 'Unknown error' }));
-      throw new Error(`Failed to create VNPT session: ${error.message || response.statusText}`);
-    }
-
-    return response.json();
+function getErrorMessage(payload: unknown, fallback: string): string {
+  if (payload && typeof payload === 'object' && 'message' in payload) {
+    return String((payload as { message: unknown }).message);
   }
 
-  /**
-   * Map eKYC SDK results to backend document format
-   */
-  private mapEkycResultToDocuments(
-    result: VnptEkycResult,
-    metadata?: Record<string, any>
-  ): SellerDocumentInput[] {
-    const documents: SellerDocumentInput[] = [];
-
-    // Map document type
-    const documentType = this.mapDocumentType(result.type_document);
-
-    // Create document entry with OCR data
-    documents.push({
-      documentType,
-      storageKey: `ekyc-results/${Date.now()}/${documentType}.json`,
-      checksum: this.calculateChecksum(result),
-      metadata: {
-        ocrData: result.ocr_data,
-        livenessCard: result.liveness_card,
-        livenessFace: result.liveness_face,
-        compareFace: result.compare_face,
-        images: result.images,
-        ...metadata,
-        ekycProvider: 'vnpt',
-        ekycTimestamp: new Date().toISOString()
-      }
-    });
-
-    return documents;
-  }
-
-  /**
-   * Map VNPT document type code to backend document type
-   */
-  private mapDocumentType(vnptType: number): string {
-    switch (vnptType) {
-      case -1:
-        return 'NATIONAL_ID';
-      case 5:
-        return 'PASSPORT';
-      case 6:
-        return 'DRIVER_LICENSE';
-      case 7:
-        return 'MILITARY_ID';
-      default:
-        return 'NATIONAL_ID';
-    }
-  }
-
-  /**
-   * Calculate checksum for result data
-   */
-  private calculateChecksum(result: VnptEkycResult): string {
-    const dataString = JSON.stringify(result);
-    let hash = 0;
-    for (let i = 0; i < dataString.length; i++) {
-      const char = dataString.charCodeAt(i);
-      hash = ((hash << 5) - hash) + char;
-      hash = hash & hash; // Convert to 32-bit integer
-    }
-    return `ekyc-${Math.abs(hash).toString(16)}`;
-  }
+  return fallback || 'KYC API request failed';
 }
 
 export default KycApiService;
