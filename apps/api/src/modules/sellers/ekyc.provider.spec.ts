@@ -7,11 +7,12 @@ describe('VnptEKycProvider', () => {
   beforeEach(() => {
     process.env = {
       ...originalEnv,
-      VNPT_EKYC_API_BASE_URL: 'https://vnpt.example.test/ekyc/',
-      VNPT_EKYC_AUTH_MODE: 'TOKEN_LEVEL_1',
-      VNPT_EKYC_TOKEN_ID: 'token-id',
-      VNPT_EKYC_TOKEN_KEY: 'token-key'
+      VNPT_EKYC_API_BASE_URL: 'https://api.idg.vnpt.vn/',
+      VNPT_EKYC_TOKEN_ID: 'test-token-id',
+      VNPT_EKYC_TOKEN_KEY: 'test-token-key',
+      VNPT_EKYC_ACCESS_TOKEN: 'test-access-token'
     };
+    global.fetch = jest.fn();
   });
 
   afterEach(() => {
@@ -19,33 +20,8 @@ describe('VnptEKycProvider', () => {
     process.env = originalEnv;
   });
 
-  it('creates a VNPT session server-side and redacts raw response', async () => {
-    global.fetch = jest
-      .fn()
-      .mockResolvedValueOnce({
-        ok: true,
-        status: 200,
-        json: async () => ({
-          data: {
-            access_token: 'temporary-access-token',
-            expires_in: 28800
-          }
-        })
-      } as Response)
-      .mockResolvedValueOnce({
-        ok: true,
-        status: 200,
-        json: async () => ({
-          data: {
-            session_id: 'session-1',
-            redirect_url: 'https://vnpt.example.test/session-1',
-            transaction_id: 'transaction-1'
-          }
-        })
-      } as Response);
-
-    const provider = new VnptEKycProvider();
-    const session = await provider.createSession({
+  it('marks Seller Center session orchestration unavailable without calling VNPT /auth/token or /sessions', async () => {
+    const session = await new VnptEKycProvider().createSession({
       sellerId: 'seller-1',
       kycCaseId: 'case-1',
       legalName: 'Seller Co',
@@ -54,167 +30,70 @@ describe('VnptEKycProvider', () => {
       returnUrl: 'https://app.example.test/kyc/return'
     });
 
-    expect(session).toEqual({
+    expect(global.fetch).not.toHaveBeenCalled();
+    expect(session).toMatchObject({
       provider: 'vnpt',
-      sessionId: 'session-1',
-      sessionUrl: 'https://vnpt.example.test/session-1',
-      expiresAt: undefined,
-      providerReference: 'transaction-1',
+      sessionId: 'ivs-vnpt-orchestration-case-1',
+      providerReference: 'ivs-vnpt-orchestration-case-1',
+      sdkAvailable: false,
       rawResponse: {
         redacted: true,
         provider: 'vnpt',
-        reference: 'transaction-1'
+        reference: 'ivs-vnpt-orchestration-case-1'
       }
     });
-    expect(JSON.stringify(session)).not.toContain('token-key');
-    expect(JSON.stringify(session)).not.toContain('temporary-access-token');
-    expect(global.fetch).toHaveBeenNthCalledWith(
-      1,
-      'https://vnpt.example.test/ekyc/auth/token',
+    expect(session.sessionUrl).toBeUndefined();
+    expect(session.unavailableReason).toContain('not SDK-Web /sessions');
+    expect(JSON.stringify(session)).not.toContain('test-token-key');
+    expect(JSON.stringify(session)).not.toContain('test-access-token');
+  });
+
+  it('calls official VNPT API paths with the documented auth headers', async () => {
+    global.fetch = jest.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({ code: '00', data: { ok: true } })
+    } as Response);
+
+    const response = await new VnptEKycProvider().callOfficialApi('/ai/v1/ocr/id/front', {
+      img: 'base64-image'
+    });
+
+    expect(response).toEqual({ code: '00', data: { ok: true } });
+    expect(global.fetch).toHaveBeenCalledWith(
+      'https://api.idg.vnpt.vn/ai/v1/ocr/id/front',
       expect.objectContaining({
         method: 'POST',
         headers: expect.objectContaining({
-          'token-id': 'token-id'
+          Authorization: 'Bearer test-access-token',
+          'Token-id': 'test-token-id',
+          'Token-key': 'test-token-key'
         }),
-        body: JSON.stringify({
-          tokenId: 'token-id',
-          tokenKey: 'token-key'
-        })
-      })
-    );
-    expect(global.fetch).toHaveBeenCalledWith(
-      'https://vnpt.example.test/ekyc/sessions',
-      expect.objectContaining({
-        headers: expect.objectContaining({
-          authorization: 'Bearer temporary-access-token',
-          'token-id': 'token-id'
-        })
-      })
-    );
-    const sessionCall = (global.fetch as jest.Mock).mock.calls[1][1];
-    expect(JSON.stringify(sessionCall.headers)).not.toContain('token-key');
-  });
-
-  it('falls back from legacy client id and secret aliases to VNPT token id and key', async () => {
-    process.env = {
-      ...process.env,
-      VNPT_EKYC_TOKEN_ID: undefined,
-      VNPT_EKYC_TOKEN_KEY: undefined,
-      VNPT_EKYC_CLIENT_ID: 'legacy-client-id',
-      VNPT_EKYC_CLIENT_SECRET: 'legacy-client-secret'
-    };
-    global.fetch = jest
-      .fn()
-      .mockResolvedValueOnce({
-        ok: true,
-        status: 200,
-        json: async () => ({
-          data: {
-            accessToken: 'temporary-access-token',
-            expiresIn: 28800
-          }
-        })
-      } as Response)
-      .mockResolvedValueOnce({
-        ok: true,
-        status: 200,
-        json: async () => ({
-          data: {
-            sessionId: 'session-1',
-            sessionUrl: 'https://vnpt.example.test/session-1',
-            transactionId: 'transaction-1'
-          }
-        })
-      } as Response);
-
-    await new VnptEKycProvider().createSession({
-      sellerId: 'seller-1',
-      kycCaseId: 'case-1',
-      callbackUrl: 'https://api.example.test/v1/webhooks/vnpt/ekyc',
-      returnUrl: 'https://app.example.test/kyc/return'
-    });
-
-    expect(global.fetch).toHaveBeenNthCalledWith(
-      1,
-      'https://vnpt.example.test/ekyc/auth/token',
-      expect.objectContaining({
-        body: JSON.stringify({
-          tokenId: 'legacy-client-id',
-          tokenKey: 'legacy-client-secret'
-        })
+        body: JSON.stringify({ img: 'base64-image' })
       })
     );
   });
 
-  it('caches acquired access token until expiry instead of treating env access token as permanent config', async () => {
-    process.env = {
-      ...process.env,
-      VNPT_EKYC_ACCESS_TOKEN: 'ignored-env-access-token'
-    };
-    global.fetch = jest
-      .fn()
-      .mockResolvedValueOnce({
-        ok: true,
-        status: 200,
-        json: async () => ({
-          data: {
-            accessToken: 'acquired-access-token',
-            expiresIn: 28800
-          }
-        })
-      } as Response)
-      .mockResolvedValue({
-        ok: true,
-        status: 200,
-        json: async () => ({
-          data: {
-            sessionId: 'session-1',
-            sessionUrl: 'https://vnpt.example.test/session-1',
-            transactionId: 'transaction-1'
-          }
-        })
-      } as Response);
-
-    const provider = new VnptEKycProvider();
-    await provider.createSession({
-      sellerId: 'seller-1',
-      kycCaseId: 'case-1',
-      callbackUrl: 'https://api.example.test/v1/webhooks/vnpt/ekyc',
-      returnUrl: 'https://app.example.test/kyc/return'
-    });
-    await provider.createSession({
-      sellerId: 'seller-1',
-      kycCaseId: 'case-1',
-      callbackUrl: 'https://api.example.test/v1/webhooks/vnpt/ekyc',
-      returnUrl: 'https://app.example.test/kyc/return'
-    });
-
-    expect(global.fetch).toHaveBeenCalledTimes(3);
-    expect(JSON.stringify((global.fetch as jest.Mock).mock.calls)).not.toContain('ignored-env-access-token');
-  });
-
-  it('does not include VNPT token secrets in provider error output', async () => {
+  it('does not include VNPT token secrets in official API error output', async () => {
     global.fetch = jest.fn().mockResolvedValue({
       ok: false,
       status: 401,
       json: async () => ({
-        error: 'token-key temporary-access-token public-key-ca'
+        error: 'Token-key test-token-key Authorization Bearer test-access-token'
       })
     } as Response);
 
     let serializedError = '';
     try {
-      await new VnptEKycProvider().createSession({
-        sellerId: 'seller-1',
-        kycCaseId: 'case-1',
-        callbackUrl: 'https://api.example.test/v1/webhooks/vnpt/ekyc',
-        returnUrl: 'https://app.example.test/kyc/return'
+      await new VnptEKycProvider().callOfficialApi('/ai/v1/classify/id', {
+        img: 'base64-image'
       });
     } catch (error) {
       expect(error).toMatchObject({
         response: expect.objectContaining({
-          message: 'VNPT eKYC access token acquisition failed',
+          message: 'VNPT eKYC official API call failed',
           provider: 'vnpt',
+          endpoint: '/ai/v1/classify/id',
           statusCode: 401
         })
       });
@@ -222,12 +101,11 @@ describe('VnptEKycProvider', () => {
     }
 
     expect(serializedError).not.toBe('');
-    expect(serializedError).not.toContain('token-key');
-    expect(serializedError).not.toContain('temporary-access-token');
-    expect(serializedError).not.toContain('public-key-ca');
+    expect(serializedError).not.toContain('test-token-key');
+    expect(serializedError).not.toContain('test-access-token');
   });
 
-  it('normalizes VNPT webhook payloads without preserving raw provider payload', () => {
+  it('normalizes VNPT webhook-like payloads without preserving raw provider payload', () => {
     const provider = new VnptEKycProvider();
 
     const result = provider.parseWebhook({
@@ -254,6 +132,6 @@ describe('VnptEKycProvider', () => {
         reference: 'transaction-1'
       }
     });
-    expect(JSON.stringify(result)).not.toContain('token-key');
+    expect(JSON.stringify(result)).not.toContain('test-token-key');
   });
 });

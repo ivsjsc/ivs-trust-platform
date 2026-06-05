@@ -94,25 +94,43 @@ Admin responses do not include QR token, signature, product hash, or HMAC key id
 - `POST /v1/admin/seller-kyc/:caseId/suspend`
 - `GET /v1/admin/seller-kyc/sellers/:sellerId`
 
-KYC uses document metadata only. When `VNPT_EKYC_ENABLED=false`, the backend uses `MockEKycProvider` for the legacy submit flow. When `VNPT_EKYC_ENABLED=true`, `POST /v1/sellers/me/kyc/vnpt/session` creates a VNPT session server-side by calling `VNPT_EKYC_API_BASE_URL`.
+KYC uses document metadata only. When `VNPT_EKYC_ENABLED=false`, the backend uses `MockEKycProvider` for the legacy submit flow. When `VNPT_EKYC_ENABLED=true`, `POST /v1/sellers/me/kyc/vnpt/session` creates an IVS internal orchestration record for Seller Center.
+
+The uploaded official VNPT API document defines server-side API endpoints under `https://api.idg.vnpt.vn`; it does not define `/auth/token`, `/sessions`, SDK-Web redirect URLs, or webhook callbacks. Until a VNPT SDK-Web session document is implemented, Seller Center must treat `sdkAvailable=false` as “no redirect URL available” and should not expect `sdkUrl`, `redirectUrl`, or `sessionUrl`.
 
 VNPT auth config:
 
-- Primary production mode is `VNPT_EKYC_AUTH_MODE=TOKEN_LEVEL_1`.
-- `VNPT_EKYC_TOKEN_ID` and `VNPT_EKYC_TOKEN_KEY` come from VNPT Token management.
-- `VNPT_EKYC_CLIENT_ID` and `VNPT_EKYC_CLIENT_SECRET` remain backward-compatible aliases for Token id and Token key.
-- `VNPT_EKYC_ACCESS_TOKEN` is not permanent config; access tokens expire after 8 hours and the backend acquires/refreshes them using Token id + Token key.
-- `VNPT_EKYC_AUTH_MODE=STATIC_ACCESS_TOKEN_TEST` is non-production test mode only.
-- `VNPT_EKYC_PUBLIC_KEY_CA`, Token key, access token, and webhook secret are server-side only.
+- `VNPT_EKYC_API_BASE_URL=https://api.idg.vnpt.vn`
+- `VNPT_EKYC_ACCESS_TOKEN`, `VNPT_EKYC_TOKEN_ID`, and `VNPT_EKYC_TOKEN_KEY` are configured server-side and sent to official VNPT API endpoints as:
+  - `Authorization: Bearer <VNPT_EKYC_ACCESS_TOKEN>`
+  - `Token-id: <VNPT_EKYC_TOKEN_ID>`
+  - `Token-key: <VNPT_EKYC_TOKEN_KEY>`
+- `VNPT_EKYC_PUBLIC_KEY_CA`, Token id, Token key, access token, and webhook secret are server-side only.
 
-VNPT session response:
+Official VNPT API endpoints currently recognized by the provider:
+
+- `POST /file-service/v1/addFile`
+- `POST /ai/v1/classify/id`
+- `POST /ai/v1/card/liveness`
+- `POST /ai/v1/ocr/id/front`
+- `POST /ai/v1/ocr/id/back`
+- `POST /ai/v1/ocr/id`
+- `POST /ai/v1/face/compare`
+- `POST /ai/v1/face/liveness`
+- `POST /ai/v1/face/mask`
+- `POST /face-service/face/add`
+- `POST /face-service/face/verify`
+- `POST /face-service/face/search`
+- `POST /face-service/face/search-k`
+
+VNPT orchestration response:
 
 ```json
 {
   "provider": "vnpt",
-  "sessionId": "vnpt-session-id",
-  "sessionUrl": "https://vnpt.example/session",
-  "expiresAt": "2026-06-05T10:00:00.000Z",
+  "sessionId": "ivs-vnpt-orchestration-case-id",
+  "sdkAvailable": false,
+  "unavailableReason": "VNPT uploaded API document defines server-side image/OCR/face endpoints, not SDK-Web /sessions or redirect URL.",
   "status": "AUTO_CHECKING"
 }
 ```
@@ -127,7 +145,9 @@ Seller KYC status response:
   "reviewedAt": null,
   "provider": "vnpt",
   "providerStatus": "PENDING",
-  "sessionStatus": "SESSION_CREATED",
+  "sessionStatus": "SDK_WEB_UNAVAILABLE",
+  "sdkAvailable": false,
+  "unavailableReason": "VNPT uploaded API document defines server-side image/OCR/face endpoints, not SDK-Web /sessions or redirect URL.",
   "lastTechnicalErrorAt": null,
   "needMoreInfoReason": null
 }
@@ -139,7 +159,7 @@ Seller-facing KYC responses must not include VNPT Token id, Token key, access to
 
 - `POST /v1/webhooks/vnpt/ekyc`
 
-The route is public for VNPT delivery but requires an HMAC-SHA256 signature in `x-vnpt-signature` or `x-signature` using `VNPT_EKYC_WEBHOOK_SECRET`. The backend stores an idempotency record in `webhook_events` and updates `seller_kyc_cases.metadata.vnpt` with redacted provider status.
+This route is an IVS internal/testing placeholder. The uploaded VNPT API document does not define webhook callbacks. If a future VNPT callback document is approved, the route requires an HMAC-SHA256 signature in `x-vnpt-signature` or `x-signature` using `VNPT_EKYC_WEBHOOK_SECRET`. The backend stores an idempotency record in `webhook_events` and updates `seller_kyc_cases.metadata.vnpt` with redacted provider status.
 
 Provider result mapping:
 

@@ -81,99 +81,65 @@ describe('startup env validation', () => {
   it('requires VNPT eKYC vars when VNPT integration is enabled', () => {
     const result = collectStartupEnvProblems({
       ...baseEnv,
-      VNPT_EKYC_ENABLED: 'true',
-      VNPT_EKYC_AUTH_MODE: 'TOKEN_LEVEL_1'
+      VNPT_EKYC_ENABLED: 'true'
     });
 
     expect(result.errors).toEqual(
       expect.arrayContaining([
         'VNPT_EKYC_API_BASE_URL is required when VNPT_EKYC_ENABLED=true.',
-        'VNPT_EKYC_TOKEN_ID or VNPT_EKYC_CLIENT_ID is required when VNPT_EKYC_AUTH_MODE=TOKEN_LEVEL_1.',
-        'VNPT_EKYC_TOKEN_KEY or VNPT_EKYC_CLIENT_SECRET is required when VNPT_EKYC_AUTH_MODE=TOKEN_LEVEL_1.',
-        'VNPT_EKYC_CALLBACK_URL is required when VNPT_EKYC_ENABLED=true.',
-        'VNPT_EKYC_RETURN_URL is required when VNPT_EKYC_ENABLED=true.',
-        'VNPT_EKYC_WEBHOOK_SECRET is required when VNPT_EKYC_ENABLED=true.'
+        'VNPT_EKYC_TOKEN_ID is required when VNPT_EKYC_ENABLED=true.',
+        'VNPT_EKYC_TOKEN_KEY is required when VNPT_EKYC_ENABLED=true.',
+        'VNPT_EKYC_ACCESS_TOKEN is required when VNPT_EKYC_ENABLED=true.'
       ])
     );
   });
 
-  it('accepts complete VNPT TOKEN_LEVEL_1 config without requiring access token', () => {
+  it('accepts complete official VNPT API config', () => {
     const result = collectStartupEnvProblems({
       ...baseEnv,
       VNPT_EKYC_ENABLED: 'true',
-      VNPT_EKYC_AUTH_MODE: 'TOKEN_LEVEL_1',
-      VNPT_EKYC_API_BASE_URL: 'https://vnpt.example.test/ekyc',
+      VNPT_EKYC_API_BASE_URL: 'https://api.idg.vnpt.vn',
       VNPT_EKYC_TOKEN_ID: 'token-id',
       VNPT_EKYC_TOKEN_KEY: 'super-secret-vnpt-token-key',
-      VNPT_EKYC_CALLBACK_URL: 'https://api.example.test/v1/webhooks/vnpt/ekyc',
-      VNPT_EKYC_RETURN_URL: 'https://app.example.test/seller/kyc/return',
-      VNPT_EKYC_WEBHOOK_SECRET: 'super-secret-vnpt-webhook-secret'
+      VNPT_EKYC_ACCESS_TOKEN: 'super-secret-vnpt-access-token'
     });
 
     expect(result.errors.join('\n')).not.toContain('super-secret-vnpt');
     expect(result.errors).toEqual([]);
   });
 
-  it('accepts backward-compatible VNPT client id and secret aliases for TOKEN_LEVEL_1', () => {
+  it('does not accept legacy VNPT client id and secret aliases as replacements for official Token-id and Token-key', () => {
     const result = collectStartupEnvProblems({
       ...baseEnv,
       VNPT_EKYC_ENABLED: 'true',
-      VNPT_EKYC_AUTH_MODE: 'TOKEN_LEVEL_1',
-      VNPT_EKYC_API_BASE_URL: 'https://vnpt.example.test/ekyc',
+      VNPT_EKYC_API_BASE_URL: 'https://api.idg.vnpt.vn',
       VNPT_EKYC_CLIENT_ID: 'legacy-client-id',
       VNPT_EKYC_CLIENT_SECRET: 'legacy-client-secret',
-      VNPT_EKYC_CALLBACK_URL: 'https://api.example.test/v1/webhooks/vnpt/ekyc',
-      VNPT_EKYC_RETURN_URL: 'https://app.example.test/seller/kyc/return',
-      VNPT_EKYC_WEBHOOK_SECRET: 'webhook-secret'
+      VNPT_EKYC_ACCESS_TOKEN: 'access-token'
     });
 
-    expect(result.errors).toEqual([]);
-  });
-
-  it('requires access token only for explicit static-token test mode', () => {
-    const tokenLevelResult = collectStartupEnvProblems({
-      ...baseEnv,
-      VNPT_EKYC_ENABLED: 'true',
-      VNPT_EKYC_AUTH_MODE: 'TOKEN_LEVEL_1',
-      VNPT_EKYC_API_BASE_URL: 'https://vnpt.example.test/ekyc',
-      VNPT_EKYC_TOKEN_ID: 'token-id',
-      VNPT_EKYC_TOKEN_KEY: 'token-key',
-      VNPT_EKYC_CALLBACK_URL: 'https://api.example.test/v1/webhooks/vnpt/ekyc',
-      VNPT_EKYC_RETURN_URL: 'https://app.example.test/seller/kyc/return',
-      VNPT_EKYC_WEBHOOK_SECRET: 'webhook-secret',
-      VNPT_EKYC_ACCESS_TOKEN: undefined
-    });
-    const staticTokenResult = collectStartupEnvProblems({
-      ...baseEnv,
-      NODE_ENV: 'test',
-      VNPT_EKYC_ENABLED: 'true',
-      VNPT_EKYC_AUTH_MODE: 'STATIC_ACCESS_TOKEN_TEST',
-      VNPT_EKYC_API_BASE_URL: 'https://vnpt.example.test/ekyc',
-      VNPT_EKYC_CALLBACK_URL: 'https://api.example.test/v1/webhooks/vnpt/ekyc',
-      VNPT_EKYC_RETURN_URL: 'https://app.example.test/seller/kyc/return',
-      VNPT_EKYC_WEBHOOK_SECRET: 'webhook-secret',
-      VNPT_EKYC_ACCESS_TOKEN: undefined
-    });
-
-    expect(tokenLevelResult.errors).toEqual([]);
-    expect(staticTokenResult.errors).toContain(
-      'VNPT_EKYC_ACCESS_TOKEN is required when VNPT_EKYC_AUTH_MODE=STATIC_ACCESS_TOKEN_TEST.'
+    expect(result.errors).toEqual(
+      expect.arrayContaining([
+        'VNPT_EKYC_TOKEN_ID is required when VNPT_EKYC_ENABLED=true.',
+        'VNPT_EKYC_TOKEN_KEY is required when VNPT_EKYC_ENABLED=true.'
+      ])
     );
   });
 
-  it('does not allow static-token VNPT test mode in production', () => {
+  it('warns that legacy VNPT auth mode is ignored', () => {
     const result = collectStartupEnvProblems({
       ...baseEnv,
       VNPT_EKYC_ENABLED: 'true',
-      VNPT_EKYC_AUTH_MODE: 'STATIC_ACCESS_TOKEN_TEST',
-      VNPT_EKYC_API_BASE_URL: 'https://vnpt.example.test/ekyc',
-      VNPT_EKYC_CALLBACK_URL: 'https://api.example.test/v1/webhooks/vnpt/ekyc',
-      VNPT_EKYC_RETURN_URL: 'https://app.example.test/seller/kyc/return',
-      VNPT_EKYC_WEBHOOK_SECRET: 'webhook-secret',
-      VNPT_EKYC_ACCESS_TOKEN: 'temporary-access-token'
+      VNPT_EKYC_AUTH_MODE: 'TOKEN_LEVEL_1',
+      VNPT_EKYC_API_BASE_URL: 'https://api.idg.vnpt.vn',
+      VNPT_EKYC_TOKEN_ID: 'token-id',
+      VNPT_EKYC_TOKEN_KEY: 'token-key',
+      VNPT_EKYC_ACCESS_TOKEN: 'access-token'
     });
 
-    expect(result.errors).toContain('VNPT_EKYC_AUTH_MODE=STATIC_ACCESS_TOKEN_TEST must not be used in production.');
-    expect(result.errors.join('\n')).not.toContain('temporary-access-token');
+    expect(result.errors).toEqual([]);
+    expect(result.warnings).toContain(
+      'VNPT_EKYC_AUTH_MODE is ignored; official VNPT API credentials use a configured access token plus Token-id and Token-key headers.'
+    );
   });
 });

@@ -18,12 +18,11 @@ Seller registration creates the seller, profile, and initial KYC case. The legac
 VNPT flow:
 
 1. Seller calls `POST /v1/sellers/me/kyc/vnpt/session`.
-2. Backend uses `VNPT_EKYC_AUTH_MODE=TOKEN_LEVEL_1`, acquires a short-lived access token with `VNPT_EKYC_TOKEN_ID` and `VNPT_EKYC_TOKEN_KEY`, then calls VNPT server-side.
-3. Backend returns only `sessionId`, `sessionUrl`, optional `expiresAt`, and internal KYC status.
-4. VNPT posts final or intermediate result to `POST /v1/webhooks/vnpt/ekyc`.
-5. Backend verifies `x-vnpt-signature`/`x-signature` with `VNPT_EKYC_WEBHOOK_SECRET`, stores a `webhook_events` idempotency record, and updates redacted KYC metadata.
+2. Backend creates an IVS internal orchestration record only. The uploaded official VNPT API document does not define `/auth/token`, `/sessions`, SDK-Web redirect URLs, or webhook callbacks.
+3. Backend returns `sessionId`, `sdkAvailable=false`, an unavailable reason, and internal KYC status. Seller Center must not redirect to VNPT until a separate VNPT SDK-Web document is implemented.
+4. Server-side API flow can be implemented later using the official VNPT image/OCR/face endpoints when frontend/backend image payload contracts are available.
 
-`VNPT_EKYC_CLIENT_ID` and `VNPT_EKYC_CLIENT_SECRET` are accepted only as backward-compatible aliases for Token id and Token key. `VNPT_EKYC_ACCESS_TOKEN` expires after 8 hours and is not treated as permanent production config; static access token mode is for non-production tests only. `VNPT_EKYC_PUBLIC_KEY_CA`, Token key, access token, and webhook secret must stay server-side.
+Official VNPT API config uses `VNPT_EKYC_API_BASE_URL=https://api.idg.vnpt.vn` plus `VNPT_EKYC_ACCESS_TOKEN`, `VNPT_EKYC_TOKEN_ID`, and `VNPT_EKYC_TOKEN_KEY`. Calls to official VNPT API endpoints must send `Authorization: Bearer <access token>`, `Token-id`, and `Token-key`. `VNPT_EKYC_PUBLIC_KEY_CA`, Token id, Token key, access token, and webhook secret must stay server-side.
 
 VNPT technical failures are stored under `seller_kyc_cases.metadata.vnpt` and exposed to sellers only as high-level provider status/timestamps. Technical failures never convert a seller into `APPROVED` or `REJECTED`.
 
@@ -43,9 +42,9 @@ Current adapter boundary supports:
 
 - `MockEKycProvider` when `VNPT_EKYC_ENABLED=false`.
 - `VnptEKycProvider` when `VNPT_EKYC_ENABLED=true`.
-- VNPT token-level auth with server-side Token id/key and short-lived access token acquisition.
-- VNPT session creation with server-side bearer token.
-- VNPT webhook normalization with redacted raw provider output.
+- Official VNPT API auth headers with server-side access token, Token id, and Token key.
+- IVS internal session orchestration that marks SDK-Web unavailable until a separate VNPT SDK-Web document is implemented.
+- VNPT-like result normalization with redacted raw provider output for internal/testing webhook handling.
 
 Future providers must stay behind the same adapter boundary:
 

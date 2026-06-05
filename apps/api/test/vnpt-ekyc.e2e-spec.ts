@@ -25,41 +25,15 @@ describeIfDb('VNPT eKYC integration', () => {
     process.env.ALLOW_INSECURE_AUTH_HEADERS = 'true';
     process.env.NODE_ENV = 'test';
     process.env.VNPT_EKYC_ENABLED = 'true';
-    process.env.VNPT_EKYC_AUTH_MODE = 'TOKEN_LEVEL_1';
-    process.env.VNPT_EKYC_API_BASE_URL = 'https://vnpt.example.test/ekyc';
+    process.env.VNPT_EKYC_API_BASE_URL = 'https://api.idg.vnpt.vn';
     process.env.VNPT_EKYC_TOKEN_ID = 'vnpt-token-id';
     process.env.VNPT_EKYC_TOKEN_KEY = 'vnpt-token-key';
+    process.env.VNPT_EKYC_ACCESS_TOKEN = 'vnpt-access-token';
     process.env.VNPT_EKYC_CALLBACK_URL = 'https://api.example.test/v1/webhooks/vnpt/ekyc';
     process.env.VNPT_EKYC_RETURN_URL = 'https://app.example.test/seller/kyc/return';
     process.env.VNPT_EKYC_WEBHOOK_SECRET = 'vnpt-webhook-secret';
 
-    global.fetch = jest.fn().mockImplementation(async (url: string) => {
-      if (url.endsWith('/auth/token')) {
-        return {
-          ok: true,
-          status: 200,
-          json: async () => ({
-            data: {
-              accessToken: 'vnpt-temporary-access-token',
-              expiresIn: 28800
-            }
-          })
-        } as Response;
-      }
-
-      return {
-        ok: true,
-        status: 200,
-        json: async () => ({
-          data: {
-            sessionId: 'vnpt-session-1',
-            sessionUrl: 'https://vnpt.example.test/session/vnpt-session-1',
-            transactionId: 'vnpt-transaction-1',
-            expiresAt: '2026-06-05T10:00:00.000Z'
-          }
-        })
-      } as Response;
-    });
+    global.fetch = jest.fn();
 
     const moduleRef = await Test.createTestingModule({
       imports: [AppModule]
@@ -91,6 +65,7 @@ describeIfDb('VNPT eKYC integration', () => {
     delete process.env.VNPT_EKYC_API_BASE_URL;
     delete process.env.VNPT_EKYC_TOKEN_ID;
     delete process.env.VNPT_EKYC_TOKEN_KEY;
+    delete process.env.VNPT_EKYC_ACCESS_TOKEN;
     delete process.env.VNPT_EKYC_CALLBACK_URL;
     delete process.env.VNPT_EKYC_RETURN_URL;
     delete process.env.VNPT_EKYC_WEBHOOK_SECRET;
@@ -108,31 +83,22 @@ describeIfDb('VNPT eKYC integration', () => {
 
     expect(response.body).toMatchObject({
       provider: 'vnpt',
-      sessionId: 'vnpt-session-1',
-      sessionUrl: 'https://vnpt.example.test/session/vnpt-session-1',
+      sessionId: expect.stringMatching(/^ivs-vnpt-orchestration-/),
+      sdkAvailable: false,
+      unavailableReason: expect.stringContaining('not SDK-Web /sessions'),
       status: 'AUTO_CHECKING'
     });
     expect(JSON.stringify(response.body)).not.toContain('vnpt-token-key');
-    expect(JSON.stringify(response.body)).not.toContain('vnpt-temporary-access-token');
-    expect(global.fetch).toHaveBeenCalledWith(
-      'https://vnpt.example.test/ekyc/sessions',
-      expect.objectContaining({
-        method: 'POST',
-        headers: expect.objectContaining({
-          authorization: 'Bearer vnpt-temporary-access-token',
-          'token-id': 'vnpt-token-id'
-        })
-      })
-    );
-    const sessionCall = (global.fetch as jest.Mock).mock.calls.find(([url]) => url === 'https://vnpt.example.test/ekyc/sessions');
-    expect(JSON.stringify(sessionCall?.[1]?.headers)).not.toContain('vnpt-token-key');
+    expect(JSON.stringify(response.body)).not.toContain('vnpt-access-token');
+    expect(global.fetch).not.toHaveBeenCalled();
 
     const status = await request(app.getHttpServer()).get('/v1/sellers/me/kyc/status').set(headers).expect(200);
     expect(status.body).toMatchObject({
       sellerId: seller.id,
       status: 'AUTO_CHECKING',
       provider: 'vnpt',
-      sessionStatus: 'SESSION_CREATED'
+      sessionStatus: 'SDK_WEB_UNAVAILABLE',
+      sdkAvailable: false
     });
     expect(JSON.stringify(status.body)).not.toContain('vnpt-token-key');
   });
@@ -141,12 +107,12 @@ describeIfDb('VNPT eKYC integration', () => {
     const seller = await registerSeller('seller-vnpt-webhook', 'seller_user_vnpt_webhook');
     const headers = { 'x-user-id': 'seller_user_vnpt_webhook', 'x-seller-id': seller.id };
 
-    await request(app.getHttpServer()).post('/v1/sellers/me/kyc/vnpt/session').set(headers).send({}).expect(201);
+    const session = await request(app.getHttpServer()).post('/v1/sellers/me/kyc/vnpt/session').set(headers).send({}).expect(201);
 
     const verifiedPayload = {
       data: {
         eventId: 'vnpt-event-verified',
-        sessionId: 'vnpt-transaction-1',
+        sessionId: session.body.sessionId,
         status: 'verified',
         riskScore: 12
       }
@@ -162,7 +128,7 @@ describeIfDb('VNPT eKYC integration', () => {
     const technicalPayload = {
       data: {
         eventId: 'vnpt-event-technical',
-        sessionId: 'vnpt-transaction-1',
+        sessionId: session.body.sessionId,
         status: 'technical_error',
         message: 'VNPT timeout'
       }

@@ -266,8 +266,8 @@ export class SellersService {
       kycCaseId: kycCase.id,
       legalName: profile?.legalName ?? undefined,
       taxCode: profile?.taxCode ?? undefined,
-      callbackUrl: requireEnv('VNPT_EKYC_CALLBACK_URL'),
-      returnUrl: requireEnv('VNPT_EKYC_RETURN_URL')
+      callbackUrl: process.env.VNPT_EKYC_CALLBACK_URL ?? '',
+      returnUrl: process.env.VNPT_EKYC_RETURN_URL ?? ''
     });
 
     let activeCase = kycCase;
@@ -293,9 +293,11 @@ export class SellersService {
         metadata: mergeKycMetadata(activeCase.metadata, {
           vnpt: {
             sessionId: session.sessionId,
-            sessionStatus: 'SESSION_CREATED',
+            sessionStatus: session.sdkAvailable === false ? 'SDK_WEB_UNAVAILABLE' : 'SESSION_CREATED',
             sessionCreatedAt: new Date().toISOString(),
-            providerReference: session.providerReference
+            providerReference: session.providerReference,
+            sdkAvailable: session.sdkAvailable ?? true,
+            unavailableReason: session.unavailableReason
           }
         }),
         providerReference: session.providerReference
@@ -308,9 +310,11 @@ export class SellersService {
           metadata: mergeKycMetadata(activeCase.metadata, {
             vnpt: {
               sessionId: session.sessionId,
-              sessionStatus: 'SESSION_CREATED',
+              sessionStatus: session.sdkAvailable === false ? 'SDK_WEB_UNAVAILABLE' : 'SESSION_CREATED',
               sessionCreatedAt: new Date().toISOString(),
-              providerReference: session.providerReference
+              providerReference: session.providerReference,
+              sdkAvailable: session.sdkAvailable ?? true,
+              unavailableReason: session.unavailableReason
             }
           }) as any
         }
@@ -334,6 +338,8 @@ export class SellersService {
       sessionId: session.sessionId,
       sessionUrl: session.sessionUrl,
       expiresAt: session.expiresAt,
+      sdkAvailable: session.sdkAvailable ?? true,
+      unavailableReason: session.unavailableReason,
       status: activeCase.status
     };
   }
@@ -352,6 +358,8 @@ export class SellersService {
       provider: vnpt.sessionId ? 'vnpt' : undefined,
       providerStatus: typeof vnpt.providerStatus === 'string' ? vnpt.providerStatus : undefined,
       sessionStatus: typeof vnpt.sessionStatus === 'string' ? vnpt.sessionStatus : undefined,
+      sdkAvailable: typeof vnpt.sdkAvailable === 'boolean' ? vnpt.sdkAvailable : undefined,
+      unavailableReason: typeof vnpt.unavailableReason === 'string' ? vnpt.unavailableReason : undefined,
       lastTechnicalErrorAt: typeof vnpt.lastTechnicalErrorAt === 'string' ? vnpt.lastTechnicalErrorAt : undefined,
       needMoreInfoReason: kycCase.status === KycStatus.NEED_MORE_INFO ? kycCase.decisionNote : undefined
     };
@@ -727,15 +735,6 @@ function maskTaxCode(taxCode: string | null): string | null {
   return taxCode.length <= 4 ? '***' : `***${taxCode.slice(-4)}`;
 }
 
-function requireEnv(name: string): string {
-  const value = process.env[name];
-  if (!value) {
-    throw new ServiceUnavailableException(`${name} is required`);
-  }
-
-  return value;
-}
-
 function asRecord(value: unknown): Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
 }
@@ -784,6 +783,7 @@ function isSecretMetadataKey(key: string): boolean {
   return (
     normalized.includes('secret') ||
     normalized.includes('tokenkey') ||
+    normalized.includes('tokenid') ||
     normalized.includes('accesstoken') ||
     normalized.includes('authorization') ||
     normalized.includes('publickeyca')
