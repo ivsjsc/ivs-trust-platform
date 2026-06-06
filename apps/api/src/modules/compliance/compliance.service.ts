@@ -74,7 +74,7 @@ export class ComplianceService {
     const pagination = readPagination(input.query);
     const where = { entityType: 'print_job', entityId: input.id };
     const [template, printer, exportFiles, items, total, logs] = await Promise.all([
-      this.prisma.printTemplate.findUnique({ where: { id: printJob.templateId } }),
+      printJob.templateId ? this.prisma.printTemplate.findUnique({ where: { id: printJob.templateId } }) : Promise.resolve(null),
       printJob.printerDeviceId ? this.prisma.printerDevice.findUnique({ where: { id: printJob.printerDeviceId } }) : Promise.resolve(null),
       this.prisma.printExportFile.findMany({ where: { printJobId: input.id }, orderBy: { generatedAt: 'desc' } }),
       this.prisma.printJobItem.findMany({ where: { printJobId: input.id }, orderBy: { createdAt: 'asc' } }),
@@ -293,7 +293,7 @@ function toPrintJobSummary(printJob: {
   qrBatchId: string;
   productId: string;
   sellerId: string;
-  templateId: string;
+  templateId: string | null;
   printerDeviceId: string | null;
   status: string;
   quantity: number;

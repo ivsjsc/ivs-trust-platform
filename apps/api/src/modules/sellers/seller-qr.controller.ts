@@ -10,7 +10,9 @@ import {
   Post,
   Put,
   Query,
+  Res,
 } from '@nestjs/common';
+import { Response } from 'express';
 import * as QRCode from 'qrcode';
 import { QrCoreService } from '@ivs/qr-core';
 import { CurrentUser, Roles } from '@ivs/auth-core';
@@ -18,6 +20,7 @@ import type { AuthenticatedUser } from '@ivs/auth-core';
 import { PrismaService } from '../../infrastructure/prisma/prisma.service';
 import { ProductsService } from '../products/products.service';
 import { QR_CORE_SERVICE } from '../qr-core/qr-core.tokens';
+import { SellerQrPrintService } from './seller-qr-print.service';
 
 @Controller('/v1/sellers/me')
 @Roles('SELLER', 'OWNER', 'ADMIN')
@@ -26,6 +29,7 @@ export class SellerQrController {
     @Inject(QR_CORE_SERVICE) private readonly qrCoreService: QrCoreService,
     private readonly prisma: PrismaService,
     private readonly productsService: ProductsService,
+    private readonly sellerQrPrintService: SellerQrPrintService,
   ) {}
 
   private getSellerId(user: AuthenticatedUser): string {
@@ -110,7 +114,7 @@ export class SellerQrController {
       this.prisma.qrBatch.count({ where: { sellerId } }),
     ]);
 
-    const productIds = [...new Set(data.map((b) => b.productId))];
+    const productIds = Array.from(new Set(data.map((b) => b.productId)));
     const products = await this.prisma.product.findMany({
       where: { id: { in: productIds } },
       select: { id: true, name: true, brand: true },
@@ -288,8 +292,6 @@ export class SellerQrController {
       quantity: result.batch.quantity,
       status: result.batch.status,
       activated: result.activated,
-      total: result.total,
-      createdAt: result.batch.createdAt.toISOString(),
     };
   }
 
@@ -307,7 +309,7 @@ export class SellerQrController {
     }
 
     const qrCodes = await this.qrCoreService.getCodesByBatchId(id);
-    const items = qrCodes.map((qr) => ({
+    const items = qrCodes.map((qr: any) => ({
       publicCode: qr.publicCode,
       status: qr.status,
       serialNo: qr.serialNo,
@@ -333,6 +335,68 @@ export class SellerQrController {
         : null,
       qrCodes: items,
     };
+  }
+
+  @Get('qr-batches/:batchId/codes')
+  async getBatchCodes(
+    @Param('batchId') batchId: string,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    const sellerId = this.getSellerId(user);
+    return this.sellerQrPrintService.getBatchCodes(sellerId, batchId);
+  }
+
+  @Get('qr-print-layouts')
+  async listLayouts(@CurrentUser() user: AuthenticatedUser) {
+    const sellerId = this.getSellerId(user);
+    return this.sellerQrPrintService.listLayouts(sellerId);
+  }
+
+  @Post('qr-print-layouts')
+  async createLayout(
+    @CurrentUser() user: AuthenticatedUser,
+    @Body() body: { name: string; layoutJson: any },
+  ) {
+    const sellerId = this.getSellerId(user);
+    return this.sellerQrPrintService.createLayout(sellerId, body);
+  }
+
+  @Get('qr-print-jobs')
+  async listPrintJobs(@CurrentUser() user: AuthenticatedUser) {
+    const sellerId = this.getSellerId(user);
+    return this.sellerQrPrintService.listPrintJobs(sellerId);
+  }
+
+  @Post('qr-batches/:batchId/print-jobs')
+  async createPrintJob(
+    @Param('batchId') batchId: string,
+    @CurrentUser() user: AuthenticatedUser,
+    @Body() body: { layoutId: string },
+  ) {
+    const sellerId = this.getSellerId(user);
+    return this.sellerQrPrintService.createPrintJob(sellerId, batchId, body);
+  }
+
+  @Get('qr-print-jobs/:jobId')
+  async getPrintJob(
+    @Param('jobId') jobId: string,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    const sellerId = this.getSellerId(user);
+    return this.sellerQrPrintService.getPrintJob(sellerId, jobId);
+  }
+
+  @Get('qr-print-jobs/:jobId/download')
+  async downloadPrintJob(
+    @Param('jobId') jobId: string,
+    @CurrentUser() user: AuthenticatedUser,
+    @Res() res: Response,
+  ) {
+    const sellerId = this.getSellerId(user);
+    const artifact = await this.sellerQrPrintService.downloadPrintJob(sellerId, jobId);
+    res.setHeader('Content-Type', artifact.contentType);
+    res.setHeader('Content-Disposition', `attachment; filename="${artifact.fileName}"`);
+    res.send(artifact.content);
   }
 
   @Get('verification-logs')
@@ -362,6 +426,7 @@ export class SellerQrController {
           id: true,
           publicCode: true,
           result: true,
+          qrStatus: true,
           createdAt: true,
         },
         orderBy: { createdAt: 'desc' },
@@ -372,11 +437,12 @@ export class SellerQrController {
     ]);
 
     return {
-      data: data.map((l) => ({
-        id: l.id,
-        publicCode: l.publicCode,
-        result: l.result,
-        createdAt: l.createdAt.toISOString(),
+      data: data.map((a) => ({
+        id: a.id,
+        publicCode: a.publicCode,
+        result: a.result,
+        qrStatus: a.qrStatus,
+        createdAt: a.createdAt.toISOString(),
       })),
       total,
       page: Number(page) || 1,
@@ -384,8 +450,8 @@ export class SellerQrController {
     };
   }
 
-  @Get('suspicious-alerts')
-  async listSellerSuspiciousAlerts(
+  @Get('compliance-alerts')
+  async listSellerComplianceAlerts(
     @CurrentUser() user: AuthenticatedUser,
     @Query('page') page?: string,
     @Query('limit') limit?: string,
