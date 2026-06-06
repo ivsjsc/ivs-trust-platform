@@ -1,0 +1,8 @@
+NODE_ENV: 'production'
+FRONTEND_ORIGINS: 'https://qr.acfmart.vn,https://acfmart.vn,https://acfmart.store,https://acfmart.cloud,https://acfmart.online,https://qrverifiedbyivs.web.app,https://acfmart.web.app,https://acfmartstore.web.app,https://acfmartcloud.web.app,https://acfmartonline.web.app'
+VNPT_EKYC_ENABLED: 'true'
+VNPT_EKYC_SDK_WEB_ENABLED: 'true'
+VNPT_EKYC_API_BASE_URL: 'https://apistore.vnpt.vn/eKYC'
+IVS_API_PUBLIC_URL: 'https://api.acfmart.vn'
+QR_HMAC_ACTIVE_KID: 'v1'
+QR_HMAC_ALGORITHM: 'HMAC-SHA256'
