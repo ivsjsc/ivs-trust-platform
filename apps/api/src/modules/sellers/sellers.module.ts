@@ -2,21 +2,20 @@ import { Module } from '@nestjs/common';
 import { AdminGuard } from '../admin/admin.guard';
 import { ProductsModule } from '../products/products.module';
 import { QrCoreModule } from '../qr-core/qr-core.module';
-import { QrPrintingModule } from '../qr-printing/qr-printing.module';
 import { AdminSellerKycController } from './admin-seller-kyc.controller';
 import { EKYC_PROVIDER, MockEKycProvider, VnptEKycProvider } from './ekyc.provider';
 import { SellerQrController } from './seller-qr.controller';
 import { SellersController } from './sellers.controller';
 import { SellersService } from './sellers.service';
-import { SellerQrPrintService } from './seller-qr-print.service';
 import { VnptSdkProxyController } from './vnpt-sdk-proxy.controller';
+import { PdfGeneratorService } from './services/pdf-generator.service';
 
 @Module({
-  imports: [QrCoreModule, ProductsModule, QrPrintingModule],
+  imports: [QrCoreModule, ProductsModule],
   controllers: [SellersController, AdminSellerKycController, SellerQrController, VnptSdkProxyController],
   providers: [
     SellersService,
-    SellerQrPrintService,
+    PdfGeneratorService,
     AdminGuard,
     {
       provide: EKYC_PROVIDER,
