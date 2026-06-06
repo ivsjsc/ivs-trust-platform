@@ -79,6 +79,16 @@ export class SellerQrController {
     @Query('limit') limit?: string,
   ) {
     const sellerId = this.getSellerId(user);
+
+    // Verify seller exists and is not REJECTED/SUSPENDED
+    const seller = await this.prisma.seller.findUnique({ where: { id: sellerId } });
+    if (!seller) {
+      throw new ForbiddenException('Seller profile not found');
+    }
+    if (seller.status === 'REJECTED' || seller.status === 'SUSPENDED') {
+      throw new ForbiddenException('Seller account is not eligible to access QR batches');
+    }
+
     const take = Math.min(Number(limit) || 20, 100);
     const skip = ((Number(page) || 1) - 1) * take;
 
@@ -134,11 +144,29 @@ export class SellerQrController {
   ) {
     const sellerId = this.getSellerId(user);
 
+    // Verify seller exists and check status for creation permissions
+    const seller = await this.prisma.seller.findUnique({ where: { id: sellerId } });
+    if (!seller) {
+      throw new ForbiddenException('Seller profile not found');
+    }
+
+    // Block REJECTED/SUSPENDED sellers
+    if (seller.status === 'REJECTED' || seller.status === 'SUSPENDED') {
+      throw new ForbiddenException('Seller account is not eligible to create QR batches');
+    }
+
+    // Policy: Only ACTIVE sellers can create QR batches in this phase
+    // PENDING/UNDER_REVIEW/NEEDS_REVIEW sellers must complete verification first
+    if (seller.status !== 'ACTIVE') {
+      throw new ForbiddenException('Gian hàng chưa đủ điều kiện tạo batch QR. Vui lòng hoàn tất xác thực.');
+    }
+
     const quantity = Number(body.quantity);
     if (!Number.isInteger(quantity) || quantity <= 0 || quantity > 10000) {
       throw new BadRequestException('quantity must be an integer between 1 and 10000');
     }
 
+    // Validate product exists and belongs to seller
     const product = await this.prisma.product.findFirst({
       where: { id: body.productId, sellerId },
     });
@@ -151,7 +179,15 @@ export class SellerQrController {
       });
     }
 
-    const seller = await this.prisma.seller.findUnique({ where: { id: sellerId } });
+    // Validate SKU if provided
+    if (body.skuId) {
+      const sku = await this.prisma.productSku.findFirst({
+        where: { id: body.skuId, productId: body.productId },
+      });
+      if (!sku) {
+        throw new BadRequestException(`SKU '${body.skuId}' does not exist for this product`);
+      }
+    }
 
     const batch = await this.qrCoreService.createQrBatch({
       sellerId,
@@ -184,7 +220,7 @@ export class SellerQrController {
       sellerSummary: {
         sellerId,
         displayName: seller?.displayName ?? product.name,
-        verified: true,
+        verified: seller.status === 'ACTIVE',
         publicRef: seller?.code,
       },
     });

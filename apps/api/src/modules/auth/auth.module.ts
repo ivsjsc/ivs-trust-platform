@@ -34,8 +34,16 @@ const userResolverProvider = {
           : [];
       const roleCodes = roles.map((r) => r.code);
 
+      // Resolve seller if it belongs to the authenticated user and is not REJECTED/SUSPENDED
+      // Do NOT require status = ACTIVE just to resolve sellerId
+      // Move ACTIVE permission checks into specific business actions
       const seller = await prisma.seller.findFirst({
-        where: { ownerUserId: user.id, status: 'ACTIVE' },
+        where: {
+          ownerUserId: user.id,
+          status: {
+            notIn: ['REJECTED', 'SUSPENDED'],
+          },
+        },
       });
 
       return {
