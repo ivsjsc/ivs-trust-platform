@@ -568,6 +568,18 @@ model PrinterDevice {
   @@index([status])
   @@map("printer_devices")
 }
+model SellerPrintLayout {
+  id          String   @id @default(uuid())
+  sellerId    String   @map("seller_id")
+  name        String
+  layoutJson  Json     @map("layout_json")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  @@index([sellerId])
+  @@map("seller_print_layouts")
+}
+
 
 model PrintJob {
   id              String         @id @default(uuid())
@@ -575,10 +587,14 @@ model PrintJob {
   qrBatchId       String         @map("qr_batch_id")
   productId       String         @map("product_id")
   sellerId        String         @map("seller_id")
-  templateId      String         @map("template_id")
+  templateId      String?        @map("template_id")
+  layoutId        String?        @map("layout_id")
+  layoutSnapshot  Json?          @map("layout_snapshot")
   printerDeviceId String?        @map("printer_device_id")
   status          PrintJobStatus @default(DRAFT)
   quantity        Int
+  downloadCount   Int            @default(0) @map("download_count")
+  downloadedAt    DateTime?      @map("downloaded_at")
   requestedBy     String         @map("requested_by")
   approvedBy      String?        @map("approved_by")
   approvedAt      DateTime?      @map("approved_at")
@@ -598,6 +614,7 @@ model PrintJob {
   @@index([productId])
   @@index([sellerId])
   @@index([templateId])
+  @@index([layoutId])
   @@index([printerDeviceId])
   @@index([status])
   @@map("qr_print_jobs")
