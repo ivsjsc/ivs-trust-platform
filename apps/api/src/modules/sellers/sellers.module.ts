@@ -7,10 +7,11 @@ import { EKYC_PROVIDER, MockEKycProvider, VnptEKycProvider } from './ekyc.provid
 import { SellerQrController } from './seller-qr.controller';
 import { SellersController } from './sellers.controller';
 import { SellersService } from './sellers.service';
+import { VnptSdkProxyController } from './vnpt-sdk-proxy.controller';
 
 @Module({
   imports: [QrCoreModule, ProductsModule],
-  controllers: [SellersController, AdminSellerKycController, SellerQrController],
+  controllers: [SellersController, AdminSellerKycController, SellerQrController, VnptSdkProxyController],
   providers: [
     SellersService,
     AdminGuard,

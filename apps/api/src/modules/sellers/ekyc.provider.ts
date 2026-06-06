@@ -15,7 +15,14 @@ export const VNPT_OFFICIAL_API_PATHS = [
   '/face-service/face/add',
   '/face-service/face/verify',
   '/face-service/face/search',
-  '/face-service/face/search-k'
+  '/face-service/face/search-k',
+  // VNPT Web SDK 3.2.1 paths
+  '/ai/v1/web/card/liveness',
+  '/ai/v1/web/face/liveness-3d',
+  '/ai/v1/web/face/mask',
+  '/ai/v1/web/face/compare',
+  '/ai/v1/web/ocr/id',
+  '/ai/v1/web/ocr/id/front'
 ] as const;
 
 export type VnptOfficialApiPath = (typeof VNPT_OFFICIAL_API_PATHS)[number];
@@ -192,7 +199,7 @@ export class VnptEKycProvider implements EKycProvider {
         expiresAt: new Date(Date.now() + 10 * 60 * 1000).toISOString(),
         sdkAvailable: true,
         sdkConfig: {
-          backendUrl: config.baseUrl,
+          backendUrl: process.env.VNPT_EKYC_SDK_PROXY_URL || `${process.env.IVS_API_PUBLIC_URL || 'https://api.acfmart.vn'}/v1/sellers/me/kyc/vnpt/sdk-proxy`,
           tokenId: config.tokenId,
           tokenKey: config.tokenKey,
           accessToken: config.accessToken,

@@ -1,4 +1,5 @@
 import {
+  BadGatewayException,
   BadRequestException,
   ForbiddenException,
   Inject,
@@ -9,9 +10,10 @@ import {
 import type { AuditLogger } from '@ivs/audit-core';
 import { KycStatus } from '@ivs/shared-types';
 import { createHash, createHmac, timingSafeEqual } from 'crypto';
+import type { Request } from 'express';
 import { PrismaService } from '../../infrastructure/prisma/prisma.service';
 import { AUDIT_LOGGER } from '../qr-core/qr-core.tokens';
-import { EKYC_PROVIDER } from './ekyc.provider';
+import { EKYC_PROVIDER, VnptOfficialApiPath } from './ekyc.provider';
 import type { EKycProvider, EKycWebhookResult } from './ekyc.provider';
 import { assertKycStatusTransition, canTransitionKycStatus } from './kyc-lifecycle';
 
@@ -343,6 +345,76 @@ export class SellersService {
       sdkConfig: session.sdkConfig,
       status: activeCase.status
     };
+  }
+
+  async validateSellerOwnership(input: { ownerUserId: string; sellerId: string }) {
+    const seller = await this.prisma.seller.findUnique({
+      where: { id: input.sellerId }
+    });
+
+    if (!seller) {
+      throw new NotFoundException('Seller not found');
+    }
+
+    if (seller.ownerUserId !== input.ownerUserId) {
+      throw new ForbiddenException('Seller ownership mismatch');
+    }
+
+    return seller;
+  }
+
+  async proxyVnptSdkRequest(vnptPath: VnptOfficialApiPath, request: Request): Promise<unknown> {
+    const config = getVnptConfig();
+    const url = `${config.baseUrl}${vnptPath}`;
+
+    // Build headers - forward VNPT auth headers server-side
+    const headers: Record<string, string> = {
+      Authorization: `Bearer ${config.accessToken}`,
+      'Token-id': config.tokenId,
+      'Token-key': config.tokenKey
+    };
+
+    // Forward content-type from original request (may be multipart/form-data)
+    const contentType = request.header('content-type');
+    if (contentType) {
+      headers['content-type'] = contentType;
+    }
+
+    // For multipart/form-data, we need to forward the raw body
+    const isMultipart = contentType?.includes('multipart/form-data');
+
+    const fetchOptions: RequestInit = {
+      method: 'POST',
+      headers
+    };
+
+    if (isMultipart) {
+      // For multipart, forward raw body as-is
+      const rawBody = (request as any).rawBody || request.body;
+      fetchOptions.body = rawBody;
+    } else {
+      // For JSON, stringify the body
+      fetchOptions.body = JSON.stringify(request.body);
+    }
+
+    const response = await fetch(url, fetchOptions);
+
+    let payload: unknown;
+    try {
+      payload = await response.json();
+    } catch {
+      payload = {};
+    }
+
+    if (!response.ok) {
+      throw new BadGatewayException({
+        message: 'VNPT SDK proxy request failed',
+        endpoint: vnptPath,
+        statusCode: response.status
+      });
+    }
+
+    return payload;
   }
 
   async submitVnptKycResult(input: { ownerUserId: string; sellerId?: string; sessionId?: string; result: unknown }) {
@@ -1142,4 +1214,29 @@ function safeCompare(left: string, right: string): boolean {
   const leftBuffer = Buffer.from(left);
   const rightBuffer = Buffer.from(right);
   return leftBuffer.length === rightBuffer.length && timingSafeEqual(leftBuffer, rightBuffer);
+}
+
+interface VnptConfig {
+  baseUrl: string;
+  tokenId: string;
+  tokenKey: string;
+  accessToken: string;
+}
+
+function getVnptConfig(): VnptConfig {
+  const baseUrl = process.env.VNPT_EKYC_API_BASE_URL?.replace(/\/+$/, '');
+  const tokenId = process.env.VNPT_EKYC_TOKEN_ID?.trim();
+  const tokenKey = process.env.VNPT_EKYC_TOKEN_KEY?.trim();
+  const accessToken = process.env.VNPT_EKYC_ACCESS_TOKEN?.trim();
+
+  if (!baseUrl || !tokenId || !tokenKey || !accessToken) {
+    throw new ServiceUnavailableException('VNPT eKYC is not fully configured');
+  }
+
+  return {
+    baseUrl,
+    tokenId,
+    tokenKey,
+    accessToken
+  };
 }
