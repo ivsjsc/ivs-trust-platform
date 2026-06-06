@@ -8,12 +8,14 @@ import { SellerQrController } from './seller-qr.controller';
 import { SellersController } from './sellers.controller';
 import { SellersService } from './sellers.service';
 import { VnptSdkProxyController } from './vnpt-sdk-proxy.controller';
+import { PdfGeneratorService } from './services/pdf-generator.service';
 
 @Module({
   imports: [QrCoreModule, ProductsModule],
   controllers: [SellersController, AdminSellerKycController, SellerQrController, VnptSdkProxyController],
   providers: [
     SellersService,
+    PdfGeneratorService,
     AdminGuard,
     {
       provide: EKYC_PROVIDER,

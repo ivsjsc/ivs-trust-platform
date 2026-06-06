@@ -1,5 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import * as QRCode from 'qrcode';
+import puppeteer from 'puppeteer';
 import { ValidatedPrintLayout } from './print-layout.validator';
 import { PrintContentToggles } from '../dto/print-job.dto';
 
@@ -34,22 +35,46 @@ export class PdfGeneratorService {
     // Generate HTML template with QR codes
     const html = this.buildPdfHtml(layout, labels, qrSvgs, contentToggles);
     
-    // For Phase 1, we'll return HTML that can be converted to PDF
-    // In production, integrate Puppeteer here:
-    // const browser = await puppeteer.launch({ args: ['--no-sandbox'] });
-    // const page = await browser.newPage();
-    // await page.setContent(html, { waitUntil: 'networkidle0' });
-    // const pdf = await page.pdf({
-    //   width: `${layout.pageWidthMm}mm`,
-    //   height: `${layout.pageHeightMm}mm`,
-    //   margin: '0',
-    //   printBackground: true,
-    // });
-    // await browser.close();
-    // return pdf;
+    // Use Puppeteer to render HTML and generate real PDF
+    const browser = await puppeteer.launch({
+      executablePath: process.env.PUPPETEER_EXECUTABLE_PATH || undefined,
+      args: [
+        '--no-sandbox',
+        '--disable-setuid-sandbox',
+        '--disable-gpu',
+        '--disable-dev-shm-usage',
+        '--no-first-run',
+        '--no-zygote'
+      ]
+    });
 
-    // For now, return HTML buffer (can be opened in browser and printed to PDF)
-    return Buffer.from(html, 'utf-8');
+    try {
+      const page = await browser.newPage();
+
+      // Set content with wait for rendering
+      await page.setContent(html, {
+        waitUntil: 'networkidle0',
+        timeout: 30000
+      });
+
+      // Generate PDF with exact page dimensions
+      const pdfBuffer = await page.pdf({
+        width: `${layout.pageWidthMm}mm`,
+        height: `${layout.pageHeightMm}mm`,
+        margin: {
+          top: `${layout.marginTopMm}mm`,
+          right: `${layout.marginRightMm}mm`,
+          bottom: `${layout.marginBottomMm}mm`,
+          left: `${layout.marginLeftMm}mm`,
+        },
+        printBackground: true,
+        preferCSSPageSize: true,
+      });
+
+      return Buffer.from(pdfBuffer);
+    } finally {
+      await browser.close();
+    }
   }
 
   private buildPdfHtml(
