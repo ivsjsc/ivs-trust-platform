@@ -135,9 +135,6 @@ export interface EKycSessionResult {
   unavailableReason?: string;
   sdkConfig?: {
     backendUrl: string;
-    tokenId: string;
-    tokenKey: string;
-    accessToken: string;
     language: 'vi' | 'en';
     flowType: 'DOCUMENT';
     typeDocument: number;
@@ -200,9 +197,6 @@ export class VnptEKycProvider implements EKycProvider {
         sdkAvailable: true,
         sdkConfig: {
           backendUrl: process.env.VNPT_EKYC_SDK_PROXY_URL || `${process.env.IVS_API_PUBLIC_URL || 'https://api.acfmart.vn'}/v1/sellers/me/kyc/vnpt/sdk-proxy`,
-          tokenId: config.tokenId,
-          tokenKey: config.tokenKey,
-          accessToken: config.accessToken,
           language: 'vi',
           flowType: 'DOCUMENT',
           typeDocument: 99,

@@ -1,0 +1,40 @@
+{
+  "hosting": {
+    "site": "acfmart-api",
+    "public": "public",
+    "ignore": [
+      "firebase.json",
+      "**/.*",
+      "**/node_modules/**"
+    ],
+    "rewrites": [
+      {
+        "source": "**",
+        "run": {
+          "serviceId": "ivs-trust-api",
+          "region": "asia-southeast1"
+        }
+      }
+    ],
+    "headers": [
+      {
+        "source": "**",
+        "headers": [
+          {
+            "key": "Cache-Control",
+            "value": "no-store, no-cache, must-revalidate, max-age=0"
+          }
+        ]
+      },
+      {
+        "source": "/v1/sellers/me/kyc/vnpt/session",
+        "headers": [
+          {
+            "key": "Cache-Control",
+            "value": "no-store, private, max-age=0"
+          }
+        ]
+      }
+    ]
+  }
+}
