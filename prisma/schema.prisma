@@ -554,6 +554,40 @@ model PrintTemplate {
   @@map("print_templates")
 }
 
+model SellerPrintLayout {
+  id              String   @id @default(uuid())
+  sellerId        String   @map("seller_id")
+  name            String
+  preset          String   // A3, A4, A5, CUSTOM_SHEET, ROLL_108MM
+  orientation     String   @default("portrait") @map("orientation") // portrait, landscape
+  pageWidthMm     Decimal? @map("page_width_mm") @db.Decimal(8, 2)
+  pageHeightMm    Decimal? @map("page_height_mm") @db.Decimal(8, 2)
+  labelWidthMm    Decimal? @map("label_width_mm") @db.Decimal(8, 2)
+  labelHeightMm   Decimal? @map("label_height_mm") @db.Decimal(8, 2)
+  rows            Int      @default(5)
+  columns         Int      @default(2)
+  marginTopMm     Decimal  @default(10) @map("margin_top_mm") @db.Decimal(8, 2)
+  marginRightMm   Decimal  @default(10) @map("margin_right_mm") @db.Decimal(8, 2)
+  marginBottomMm  Decimal  @default(10) @map("margin_bottom_mm") @db.Decimal(8, 2)
+  marginLeftMm    Decimal  @default(10) @map("margin_left_mm") @db.Decimal(8, 2)
+  gapHorizontalMm Decimal  @default(5) @map("gap_horizontal_mm") @db.Decimal(8, 2)
+  gapVerticalMm   Decimal  @default(5) @map("gap_vertical_mm") @db.Decimal(8, 2)
+  showQrCode      Boolean  @default(true) @map("show_qr_code")
+  showProductName Boolean  @default(true) @map("show_product_name")
+  showSku         Boolean  @default(false) @map("show_sku")
+  showSerialCode  Boolean  @default(true) @map("show_serial_code")
+  showSellerName  Boolean  @default(false) @map("show_seller_name")
+  showBatchCode   Boolean  @default(false) @map("show_batch_code")
+  showBranding    Boolean  @default(true) @map("show_branding")
+  showScanText    Boolean  @default(true) @map("show_scan_text")
+  createdAt       DateTime @default(now()) @map("created_at")
+  updatedAt       DateTime @updatedAt @map("updated_at")
+
+  @@index([sellerId])
+  @@index([preset])
+  @@map("seller_print_layouts")
+}
+
 model PrinterDevice {
   id           String              @id @default(uuid())
   code         String              @unique
@@ -577,6 +611,7 @@ model PrintJob {
   productId       String         @map("product_id")
   sellerId        String         @map("seller_id")
   templateId      String         @map("template_id")
+  layoutId        String?        @map("layout_id")
   printerDeviceId String?        @map("printer_device_id")
   status          PrintJobStatus @default(DRAFT)
   quantity        Int
@@ -599,6 +634,7 @@ model PrintJob {
   @@index([productId])
   @@index([sellerId])
   @@index([templateId])
+  @@index([layoutId])
   @@index([printerDeviceId])
   @@index([status])
   @@map("qr_print_jobs")
