@@ -22,6 +22,7 @@ import { ProductsService } from '../products/products.service';
 import { QR_CORE_SERVICE } from '../qr-core/qr-core.tokens';
 import { PdfGeneratorService, QrLabelData } from './services/pdf-generator.service';
 import { CreatePrintJobDto, PrintJobResponse } from './dto/print-job.dto';
+import { CreatePrintLayoutDto } from './dto/print-layout.dto';
 import { validateAndNormalizePrintLayout } from './services/print-layout.validator';
 
 @Controller('/v1/sellers/me')
@@ -444,6 +445,246 @@ export class SellerQrController {
       // TODO: Add audit log for failure
       throw new BadRequestException('Server IVS Trust đang lỗi khi tạo file PDF. Vui lòng thử lại sau.');
     }
+  }
+
+  @Get('qr-print-jobs')
+  async listPrintJobs(
+    @CurrentUser() user: AuthenticatedUser,
+    @Query('page') page?: string,
+    @Query('limit') limit?: string,
+    @Query('batchId') batchId?: string,
+  ) {
+    const sellerId = this.getSellerId(user);
+
+    // Validate seller exists
+    const seller = await this.prisma.seller.findUnique({ where: { id: sellerId } });
+    if (!seller) {
+      throw new ForbiddenException('Seller profile not found');
+    }
+
+    const take = Math.min(Number(limit) || 20, 100);
+    const skip = ((Number(page) || 1) - 1) * take;
+
+    // Build where clause: always scoped to seller, optionally filter by batchId
+    const where: any = { sellerId };
+    if (batchId) {
+      where.batchId = batchId;
+    }
+
+    const [data, total] = await Promise.all([
+      this.prisma.sellerPrintJob.findMany({
+        where,
+        orderBy: { createdAt: 'desc' },
+        skip,
+        take,
+      }),
+      this.prisma.sellerPrintJob.count({ where }),
+    ]);
+
+    return {
+      data: data.map((job) => ({
+        id: job.id,
+        sellerId: job.sellerId,
+        batchId: job.batchId,
+        layoutId: job.layoutId,
+        status: job.status,
+        preset: job.preset,
+        orientation: job.orientation,
+        contentToggles: job.contentToggles,
+        pdfUrl: job.pdfUrl,
+        pdfKey: job.pdfKey,
+        generatedAt: job.generatedAt?.toISOString(),
+        downloadedAt: job.downloadedAt?.toISOString(),
+        downloadCount: job.downloadCount,
+        createdAt: job.createdAt.toISOString(),
+        updatedAt: job.updatedAt.toISOString(),
+      })),
+      total,
+      page: Number(page) || 1,
+      limit: take,
+    };
+  }
+
+  @Get('qr-print-jobs/:jobId')
+  async getPrintJob(
+    @Param('jobId') jobId: string,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    const sellerId = this.getSellerId(user);
+
+    // Fetch job and verify ownership
+    const job = await this.prisma.sellerPrintJob.findUnique({
+      where: { id: jobId },
+    });
+
+    if (!job || job.sellerId !== sellerId) {
+      throw new ForbiddenException('Print job not found or not owned by seller');
+    }
+
+    return {
+      id: job.id,
+      sellerId: job.sellerId,
+      batchId: job.batchId,
+      layoutId: job.layoutId,
+      status: job.status,
+      preset: job.preset,
+      orientation: job.orientation,
+      contentToggles: job.contentToggles,
+      pdfUrl: job.pdfUrl,
+      pdfKey: job.pdfKey,
+      generatedAt: job.generatedAt?.toISOString(),
+      downloadedAt: job.downloadedAt?.toISOString(),
+      downloadCount: job.downloadCount,
+      createdAt: job.createdAt.toISOString(),
+      updatedAt: job.updatedAt.toISOString(),
+    };
+  }
+
+  @Post('qr-print-layouts')
+  async createPrintLayout(
+    @CurrentUser() user: AuthenticatedUser,
+    @Body() body: CreatePrintLayoutDto,
+  ) {
+    const sellerId = this.getSellerId(user);
+
+    // Validate seller exists
+    const seller = await this.prisma.seller.findUnique({ where: { id: sellerId } });
+    if (!seller) {
+      throw new ForbiddenException('Seller profile not found');
+    }
+
+    // Validate preset
+    const validPresets = ['A3', 'A4', 'A5', 'CUSTOM_SHEET', 'ROLL_108MM'];
+    if (!validPresets.includes(body.preset)) {
+      throw new BadRequestException(`preset must be one of: ${validPresets.join(', ')}`);
+    }
+
+    // Validate orientation
+    const validOrientations = ['portrait', 'landscape'];
+    if (body.orientation && !validOrientations.includes(body.orientation)) {
+      throw new BadRequestException(`orientation must be one of: ${validOrientations.join(', ')}`);
+    }
+
+    // Create layout
+    const layout = await this.prisma.sellerPrintLayout.create({
+      data: {
+        sellerId,
+        name: body.name,
+        preset: body.preset,
+        orientation: body.orientation || 'portrait',
+        pageWidthMm: body.pageWidthMm ?? null,
+        pageHeightMm: body.pageHeightMm ?? null,
+        labelWidthMm: body.labelWidthMm ?? null,
+        labelHeightMm: body.labelHeightMm ?? null,
+        rows: body.rows ?? 5,
+        columns: body.columns ?? 2,
+        marginTopMm: body.marginTopMm ?? 10,
+        marginRightMm: body.marginRightMm ?? 10,
+        marginBottomMm: body.marginBottomMm ?? 10,
+        marginLeftMm: body.marginLeftMm ?? 10,
+        gapHorizontalMm: body.gapHorizontalMm ?? 5,
+        gapVerticalMm: body.gapVerticalMm ?? 5,
+        showQrCode: body.showQrCode ?? true,
+        showProductName: body.showProductName ?? true,
+        showSku: body.showSku ?? false,
+        showSerialCode: body.showSerialCode ?? true,
+        showSellerName: body.showSellerName ?? false,
+        showBatchCode: body.showBatchCode ?? false,
+        showBranding: body.showBranding ?? true,
+        showScanText: body.showScanText ?? true,
+      },
+    });
+
+    return {
+      id: layout.id,
+      sellerId: layout.sellerId,
+      name: layout.name,
+      preset: layout.preset,
+      orientation: layout.orientation,
+      paperWidth: layout.pageWidthMm ? Number(layout.pageWidthMm) : null,
+      paperHeight: layout.pageHeightMm ? Number(layout.pageHeightMm) : null,
+      qrSize: 20, // Default QR size in mm
+      columns: layout.columns,
+      rows: layout.rows,
+      marginTop: Number(layout.marginTopMm),
+      marginBottom: Number(layout.marginBottomMm),
+      marginLeft: Number(layout.marginLeftMm),
+      marginRight: Number(layout.marginRightMm),
+      spacingX: Number(layout.gapHorizontalMm),
+      spacingY: Number(layout.gapVerticalMm),
+      showQrCode: layout.showQrCode,
+      showProductName: layout.showProductName,
+      showSku: layout.showSku,
+      showSerialCode: layout.showSerialCode,
+      showSellerName: layout.showSellerName,
+      showBatchCode: layout.showBatchCode,
+      showBranding: layout.showBranding,
+      showScanText: layout.showScanText,
+      createdAt: layout.createdAt.toISOString(),
+      updatedAt: layout.updatedAt.toISOString(),
+    };
+  }
+
+  @Get('qr-print-layouts')
+  async listPrintLayouts(
+    @CurrentUser() user: AuthenticatedUser,
+    @Query('page') page?: string,
+    @Query('limit') limit?: string,
+  ) {
+    const sellerId = this.getSellerId(user);
+
+    // Validate seller exists
+    const seller = await this.prisma.seller.findUnique({ where: { id: sellerId } });
+    if (!seller) {
+      throw new ForbiddenException('Seller profile not found');
+    }
+
+    const take = Math.min(Number(limit) || 20, 100);
+    const skip = ((Number(page) || 1) - 1) * take;
+
+    const [data, total] = await Promise.all([
+      this.prisma.sellerPrintLayout.findMany({
+        where: { sellerId },
+        orderBy: { createdAt: 'desc' },
+        skip,
+        take,
+      }),
+      this.prisma.sellerPrintLayout.count({ where: { sellerId } }),
+    ]);
+
+    return {
+      data: data.map((layout) => ({
+        id: layout.id,
+        sellerId: layout.sellerId,
+        name: layout.name,
+        preset: layout.preset,
+        orientation: layout.orientation,
+        paperWidth: layout.pageWidthMm ? Number(layout.pageWidthMm) : null,
+        paperHeight: layout.pageHeightMm ? Number(layout.pageHeightMm) : null,
+        qrSize: 20, // Default QR size in mm
+        columns: layout.columns,
+        rows: layout.rows,
+        marginTop: Number(layout.marginTopMm),
+        marginBottom: Number(layout.marginBottomMm),
+        marginLeft: Number(layout.marginLeftMm),
+        marginRight: Number(layout.marginRightMm),
+        spacingX: Number(layout.gapHorizontalMm),
+        spacingY: Number(layout.gapVerticalMm),
+        showQrCode: layout.showQrCode,
+        showProductName: layout.showProductName,
+        showSku: layout.showSku,
+        showSerialCode: layout.showSerialCode,
+        showSellerName: layout.showSellerName,
+        showBatchCode: layout.showBatchCode,
+        showBranding: layout.showBranding,
+        showScanText: layout.showScanText,
+        createdAt: layout.createdAt.toISOString(),
+        updatedAt: layout.updatedAt.toISOString(),
+      })),
+      total,
+      page: Number(page) || 1,
+      limit: take,
+    };
   }
 
   @Get('verification-logs')

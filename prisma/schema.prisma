@@ -588,6 +588,31 @@ model SellerPrintLayout {
   @@map("seller_print_layouts")
 }
 
+// Simple print job for direct PDF export (Slice 1)
+// Different from complex PrintJob model which has approval workflow
+model SellerPrintJob {
+  id              String   @id @default(uuid())
+  sellerId        String   @map("seller_id")
+  batchId         String   @map("batch_id")
+  layoutId        String?  @map("layout_id")
+  status          String   @default("COMPLETED") // PENDING, PROCESSING, COMPLETED, FAILED
+  preset          String   // A3, A4, A5, CUSTOM_SHEET, ROLL_108MM
+  orientation     String   @default("portrait") @map("orientation")
+  contentToggles  Json?    @map("content_toggles")
+  pdfUrl          String?  @map("pdf_url")
+  pdfKey          String?  @map("pdf_key")
+  generatedAt     DateTime? @map("generated_at")
+  downloadedAt    DateTime? @map("downloaded_at")
+  downloadCount   Int      @default(0) @map("download_count")
+  createdAt       DateTime @default(now()) @map("created_at")
+  updatedAt       DateTime @updatedAt @map("updated_at")
+
+  @@index([sellerId])
+  @@index([batchId])
+  @@index([status])
+  @@map("seller_print_jobs")
+}
+
 model PrinterDevice {
   id           String              @id @default(uuid())
   code         String              @unique
