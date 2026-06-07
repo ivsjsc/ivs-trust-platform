@@ -12,7 +12,7 @@ import {
   Query,
   Res,
 } from '@nestjs/common';
-import { Response } from 'express';
+import type { Response } from 'express';
 import * as QRCode from 'qrcode';
 import { QrCoreService } from '@ivs/qr-core';
 import { CurrentUser, Roles } from '@ivs/auth-core';
@@ -20,7 +20,9 @@ import type { AuthenticatedUser } from '@ivs/auth-core';
 import { PrismaService } from '../../infrastructure/prisma/prisma.service';
 import { ProductsService } from '../products/products.service';
 import { QR_CORE_SERVICE } from '../qr-core/qr-core.tokens';
-import { SellerQrPrintService } from './seller-qr-print.service';
+import { PdfGeneratorService, QrLabelData } from './services/pdf-generator.service';
+import { CreatePrintJobDto, PrintJobResponse } from './dto/print-job.dto';
+import { validateAndNormalizePrintLayout } from './services/print-layout.validator';
 
 @Controller('/v1/sellers/me')
 @Roles('SELLER', 'OWNER', 'ADMIN')
@@ -29,7 +31,7 @@ export class SellerQrController {
     @Inject(QR_CORE_SERVICE) private readonly qrCoreService: QrCoreService,
     private readonly prisma: PrismaService,
     private readonly productsService: ProductsService,
-    private readonly sellerQrPrintService: SellerQrPrintService,
+    private readonly pdfGeneratorService: PdfGeneratorService,
   ) {}
 
   private getSellerId(user: AuthenticatedUser): string {
@@ -114,7 +116,7 @@ export class SellerQrController {
       this.prisma.qrBatch.count({ where: { sellerId } }),
     ]);
 
-    const productIds = Array.from(new Set(data.map((b) => b.productId)));
+    const productIds = [...new Set(data.map((b) => b.productId))];
     const products = await this.prisma.product.findMany({
       where: { id: { in: productIds } },
       select: { id: true, name: true, brand: true },
@@ -292,6 +294,8 @@ export class SellerQrController {
       quantity: result.batch.quantity,
       status: result.batch.status,
       activated: result.activated,
+      total: result.total,
+      createdAt: result.batch.createdAt.toISOString(),
     };
   }
 
@@ -309,7 +313,7 @@ export class SellerQrController {
     }
 
     const qrCodes = await this.qrCoreService.getCodesByBatchId(id);
-    const items = qrCodes.map((qr: any) => ({
+    const items = qrCodes.map((qr) => ({
       publicCode: qr.publicCode,
       status: qr.status,
       serialNo: qr.serialNo,
@@ -337,66 +341,109 @@ export class SellerQrController {
     };
   }
 
-  @Get('qr-batches/:batchId/codes')
-  async getBatchCodes(
-    @Param('batchId') batchId: string,
-    @CurrentUser() user: AuthenticatedUser,
-  ) {
-    const sellerId = this.getSellerId(user);
-    return this.sellerQrPrintService.getBatchCodes(sellerId, batchId);
-  }
-
-  @Get('qr-print-layouts')
-  async listLayouts(@CurrentUser() user: AuthenticatedUser) {
-    const sellerId = this.getSellerId(user);
-    return this.sellerQrPrintService.listLayouts(sellerId);
-  }
-
-  @Post('qr-print-layouts')
-  async createLayout(
-    @CurrentUser() user: AuthenticatedUser,
-    @Body() body: { name: string; layoutJson: any },
-  ) {
-    const sellerId = this.getSellerId(user);
-    return this.sellerQrPrintService.createLayout(sellerId, body);
-  }
-
-  @Get('qr-print-jobs')
-  async listPrintJobs(@CurrentUser() user: AuthenticatedUser) {
-    const sellerId = this.getSellerId(user);
-    return this.sellerQrPrintService.listPrintJobs(sellerId);
-  }
-
   @Post('qr-batches/:batchId/print-jobs')
   async createPrintJob(
     @Param('batchId') batchId: string,
     @CurrentUser() user: AuthenticatedUser,
-    @Body() body: { layoutId: string },
-  ) {
-    const sellerId = this.getSellerId(user);
-    return this.sellerQrPrintService.createPrintJob(sellerId, batchId, body);
-  }
-
-  @Get('qr-print-jobs/:jobId')
-  async getPrintJob(
-    @Param('jobId') jobId: string,
-    @CurrentUser() user: AuthenticatedUser,
-  ) {
-    const sellerId = this.getSellerId(user);
-    return this.sellerQrPrintService.getPrintJob(sellerId, jobId);
-  }
-
-  @Get('qr-print-jobs/:jobId/download')
-  async downloadPrintJob(
-    @Param('jobId') jobId: string,
-    @CurrentUser() user: AuthenticatedUser,
+    @Body() body: CreatePrintJobDto,
     @Res() res: Response,
   ) {
     const sellerId = this.getSellerId(user);
-    const artifact = await this.sellerQrPrintService.downloadPrintJob(sellerId, jobId);
-    res.setHeader('Content-Type', artifact.contentType);
-    res.setHeader('Content-Disposition', `attachment; filename="${artifact.fileName}"`);
-    res.send(artifact.content);
+
+    // Validate seller is ACTIVE
+    const seller = await this.prisma.seller.findUnique({ where: { id: sellerId } });
+    if (!seller) {
+      throw new ForbiddenException('Gian hàng chưa đủ điều kiện xuất file in tem QR. Vui lòng hoàn tất xác thực.');
+    }
+    if (seller.status !== 'ACTIVE') {
+      throw new ForbiddenException('Gian hàng chưa đủ điều kiện xuất file in tem QR. Vui lòng hoàn tất xác thực.');
+    }
+
+    // Validate batch exists and belongs to seller
+    const batch = await this.qrCoreService.getBatch(batchId);
+    if (!batch || batch.sellerId !== sellerId) {
+      throw new ForbiddenException('Bạn không có quyền xuất file in cho batch QR này.');
+    }
+
+    // Validate batch has QR codes
+    const qrCodes = await this.qrCoreService.getCodesByBatchId(batchId);
+    if (!qrCodes || qrCodes.length === 0) {
+      throw new BadRequestException('QR batch không có mã QR nào để in');
+    }
+
+    // For Slice 1: only support A4 preset
+    if (body.preset !== 'A4') {
+      throw new BadRequestException('Hiện tại chỉ hỗ trợ khổ giấy A4. Các khổ giấy khác sẽ được hỗ trợ sau.');
+    }
+
+    // Validate and normalize print layout
+    let layout;
+    try {
+      layout = validateAndNormalizePrintLayout(body);
+    } catch (error) {
+      if (error instanceof BadRequestException) {
+        throw error;
+      }
+      throw new BadRequestException('Invalid print layout configuration');
+    }
+
+    // Build label data from existing QR codes (no regeneration)
+    const verifyBaseUrl = process.env.QR_VERIFY_BASE_URL || 'https://qr.acfmart.vn';
+    const labels: QrLabelData[] = qrCodes.map((qr) => ({
+      publicCode: qr.publicCode,
+      serialNo: qr.serialNo,
+      productName: batch.productId, // Will be enriched below
+      sku: batch.skuId || undefined,
+      sellerName: seller.displayName || undefined,
+      batchCode: batchId.slice(0, 8),
+      verifyUrl: `${verifyBaseUrl}/verify/${qr.publicCode}`,
+    }));
+
+    // Enrich with product name if available
+    if (batch.productId) {
+      const product = await this.prisma.product.findUnique({
+        where: { id: batch.productId },
+        select: { name: true },
+      });
+      if (product) {
+        labels.forEach((label) => {
+          label.productName = product.name;
+        });
+      }
+    }
+
+    // Generate PDF
+    try {
+      const pdfBuffer = await this.pdfGeneratorService.generatePdf({
+        layout,
+        labels,
+        contentToggles: body.contentToggles,
+      });
+
+      // Generate filename: qrverified-{batchCode}-A4-{yyyyMMdd-HHmm}.pdf
+      const now = new Date();
+      const timestamp = now.toISOString().replace(/[-:T]/g, '').slice(0, 12);
+      const batchCode = batchId.slice(0, 8);
+      const fileName = `qrverified-${batchCode}-A4-${timestamp}.pdf`;
+
+      // TODO: Add audit log when audit service is available
+      // await this.auditService.log({
+      //   action: 'PRINT_JOB_CREATED',
+      //   sellerId,
+      //   batchId,
+      //   fileName,
+      //   preset: body.preset,
+      //   quantity: qrCodes.length,
+      // });
+
+      // Return PDF as downloadable file
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);
+      res.send(pdfBuffer);
+    } catch (error) {
+      // TODO: Add audit log for failure
+      throw new BadRequestException('Server IVS Trust đang lỗi khi tạo file PDF. Vui lòng thử lại sau.');
+    }
   }
 
   @Get('verification-logs')
@@ -674,7 +721,8 @@ function normalizePrintFormat(value: string | undefined): PrintArtifactFormat {
 }
 
 export function verifyUrlFor(publicCode: string): string {
-  return `https://qr.acfmart.vn/verify/${encodeURIComponent(publicCode)}`;
+  const verifyBaseUrl = process.env.QR_VERIFY_BASE_URL || 'https://qr.acfmart.vn';
+  return `${verifyBaseUrl}/verify/${encodeURIComponent(publicCode)}`;
 }
 
 export async function buildQrSvgMap(qrCodes: PrintQrItem[]): Promise<Map<string, string>> {
@@ -723,10 +771,11 @@ function buildPrintArtifact(
 }
 
 function buildZpl(batchId: string, qrCodes: PrintQrItem[]): string {
+  const verifyBaseUrl = process.env.QR_VERIFY_BASE_URL || 'https://qr.acfmart.vn';
   return qrCodes
     .map((qr, index) => {
       const y = 32 + (index % 2) * 360;
-      const verifyUrl = `https://qr.acfmart.vn/verify/${encodeURIComponent(qr.publicCode)}`;
+      const verifyUrl = `${verifyBaseUrl}/verify/${encodeURIComponent(qr.publicCode)}`;
       return [
         '^XA',
         '^CI28',
