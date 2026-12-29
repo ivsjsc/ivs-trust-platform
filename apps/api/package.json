@@ -15,7 +15,7 @@
     "@ivs/common": "file:../../packages/common",
     "@ivs/qr-core": "file:../../packages/qr-core",
     "@ivs/shared-types": "file:../../packages/shared-types",
-    "puppeteer": "^23.11.1",
+    "puppeteer": "^26.3.0",
     "qrcode": "^1.5.4"
   }
 }
