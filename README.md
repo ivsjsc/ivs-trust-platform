@@ -2,6 +2,10 @@
 
 Backend monorepo for IVS Trust Platform. The first implementation scope is QRVerified Core: QR lifecycle, HMAC-secured QR tokens, product hashing, public verification, scan logging, audit logging, and mock blockchain anchoring.
 
+## Investigate a repeated scan
+
+A shopper may scan the same label twice. The [counter tests](apps/api/src/modules/scan/anti-clone-scan-counter.service.spec.ts) and [frequency tests](apps/api/src/modules/scan/scan-frequency-anomaly.service.spec.ts) separate the number of scans from how quickly they occur. Treat an unusual pattern as a reason to review the record before drawing a conclusion about the product.
+
 ## Stack
 
 - NestJS REST API
